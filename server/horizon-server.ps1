@@ -1,4 +1,4 @@
-# Beyond the Horizon Local Server (TcpListener) + Multi-Website & Google Collector
+# Beyond the Horizon Local Server (TcpListener) + Intent-Aware Web Collector
 param(
   [int]$Port = 8080,
   [switch]$NoBrowser
@@ -12,8 +12,7 @@ $Prefix = "http://localhost:$Port/"
 $Listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
 $Listener.Start()
 
-Write-Host "Beyond the Horizon Neon Studio running at $Prefix" -ForegroundColor Cyan
-Write-Host "Multi-website collector active at ${Prefix}api/research" -ForegroundColor Green
+Write-Host "Beyond the Horizon running at $Prefix" -ForegroundColor Cyan
 Write-Host "Press Ctrl+C to stop." -ForegroundColor DarkGray
 
 if (-not $NoBrowser) {
@@ -37,67 +36,120 @@ function Strip-Html([string]$raw) {
   return ([regex]::Replace($decoded, "\s+", " ")).Trim()
 }
 
-function Get-QueryKeywords([string]$query) {
+function Get-QueryIntent([string]$query, [string]$area) {
+  $q = $query.ToLowerInvariant()
+  if ($area -ne "all" -and -not [string]::IsNullOrWhiteSpace($area)) { return $area }
+
+  if ($q -match "(symptom|fever|cough|pain|headache|chest|stomach|rash|dizzy|diabetes|blood pressure|treatment|medicine|doctor|bukhar|dard|ilaj|dawa)") {
+    return "health"
+  }
+  if ($q -match "(syllabus|textbook|exam|test prep|quiz|mcq|make notes|short notes|imtihan|nisab|kitab)") {
+    return "education"
+  }
+  if ($q -match "(stress|anxiety|depress|future career|mental|psycholog|need of the hour|pareshan|zehni|nafsiyat)") {
+    return "psychology"
+  }
+  if ($q -match "(political party|election|manifesto|neutral observer|parliament|siyasat|awam|hakoomat)") {
+    return "politics"
+  }
+  if ($q -match "(latest|today|2026|news|current|economy|inflation|price|update|taza)") {
+    return "current_news"
+  }
+  if ($q -match "(when was|born|died|history of|who founded|who was|biography|origin of|kab paida|tareekh|history|author|writer)") {
+    return "bio_history"
+  }
+  if ($q -match "(what is|define|meaning of|pronounce|phonology|explain|kya hai|matlab)") {
+    return "concept_term"
+  }
+  return "general"
+}
+
+function Get-TopicSubject([string]$query) {
   $stop = @(
-    "please","tell","me","give","make","suggest","discuss","about","what","how","why",
-    "when","where","which","who","collaborate","with","my","your","our","their","for",
-    "and","the","a","an","to","of","in","on","is","are","have","has","need","want",
-    "act","as","compare","ideal","scenario","kya","hai","hain","mujhe","batao","kaise"
+    "please","tell","me","give","make","suggest","discuss","about","what","is","are","was",
+    "were","how","why","when","where","which","who","born","died","explain","define","meaning",
+    "of","the","a","an","in","on","for","and","to","do","does","did","can","you","kya","hai",
+    "hain","kab","paida","huay","hua","mujhe","batao","batayein","kaise","ke","ki","ka","aur"
   )
-  $tokens = ($query -replace "[^\p{L}\p{N}\s]", " ").Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
-  $kept = @($tokens | Where-Object { $_.Length -gt 2 -and ($stop -notcontains $_.ToLowerInvariant()) } | Select-Object -First 6)
+  $tokens = ($query -replace "[^\p{L}\p{N}\s-]", " ").Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
+  $kept = @($tokens | Where-Object { $_.Length -gt 1 -and ($stop -notcontains $_.ToLowerInvariant()) } | Select-Object -First 5)
   if ($kept.Count -eq 0) { return $query.Trim() }
   return ($kept -join " ")
 }
 
 function Invoke-WebResearch([string]$query, [string]$area) {
   $cleanQuery = $query.Trim()
-  $keywords = Get-QueryKeywords $cleanQuery
-  $searchTerm = if ($area -eq "politics") { "$keywords current politics" } elseif ($area -eq "health") { "$keywords medical guidance" } else { $keywords }
-  $encoded = [System.Uri]::EscapeDataString($searchTerm)
+  $intent = Get-QueryIntent $cleanQuery $area
+  $subject = Get-TopicSubject $cleanQuery
+  $encodedSubject = [System.Uri]::EscapeDataString($subject)
   $encodedRaw = [System.Uri]::EscapeDataString($cleanQuery)
 
   $webResults = New-Object System.Collections.Generic.List[object]
-  $wikiSummary = ""
-  $headers = @{ "User-Agent" = "BeyondTheHorizonAgent/2.0 (Research Assistant)" }
+  $wikiExtract = ""
+  $wikiTitle = ""
+  $wikiUrl = ""
+  $pronunciation = ""
+  $perspectives = New-Object System.Collections.Generic.List[object]
 
-  # 1. Wikipedia API
+  $headers = @{ "User-Agent" = "BeyondTheHorizonAgent/2.1 (Research Assistant)" }
+
+  # 1. Wikipedia (Rich factual extract for exact dates, definitions, history)
   try {
-    $wikiSearchUrl = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=2&format=json"
+    $wikiSearchUrl = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encodedSubject&srlimit=3&format=json"
     $wikiResp = Invoke-RestMethod -Uri $wikiSearchUrl -Headers $headers -TimeoutSec 4
     $hits = $wikiResp.query.search
-    if ($hits -and $hits.Count - 0) { }
     if ($hits -and $hits.Count -gt 0) {
-      $topTitle = $hits[0].title
-      $sumUrl = "https://en.wikipedia.org/api/rest_v1/page/summary/$([System.Uri]::EscapeDataString($topTitle))"
+      $wikiTitle = $hits[0].title
+      $urlTitle = $wikiTitle -replace " ", "_"
+      $wikiUrl = "https://en.wikipedia.org/wiki/$([System.Uri]::EscapeDataString($urlTitle))"
+
+      $extractUrl = "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles=$([System.Uri]::EscapeDataString($wikiTitle))&format=json"
       try {
-        $sumResp = Invoke-RestMethod -Uri $sumUrl -Headers $headers -TimeoutSec 4
-        if ($sumResp.extract) {
-          $sentences = ($sumResp.extract -split "(?<=[.!?])\s+") | Select-Object -First 2
-          $wikiSummary = ($sentences -join " ").Trim()
+        $extResp = Invoke-RestMethod -Uri $extractUrl -Headers $headers -TimeoutSec 4
+        $pages = $extResp.query.pages
+        foreach ($prop in $pages.PSObject.Properties) {
+          if ($prop.Value.extract) {
+            $rawExt = [string]$prop.Value.extract
+            $sentences = ($rawExt -split "(?<=[.!?])\s+") | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 4
+            $wikiExtract = ($sentences -join " ").Trim()
+            break
+          }
         }
       } catch {}
 
-      foreach ($h in ($hits | Select-Object -First 2)) {
-        $urlTitle = $h.title -replace " ", "_"
-        $webResults.Add([PSCustomObject]@{
-          title   = $h.title
-          url     = "https://en.wikipedia.org/wiki/$([System.Uri]::EscapeDataString($urlTitle))"
-          snippet = (Strip-Html $h.snippet)
-          source  = "Wikipedia"
-        })
-      }
+      $webResults.Add([PSCustomObject]@{
+        title   = $wikiTitle
+        url     = $wikiUrl
+        snippet = $wikiExtract
+        source  = "Wikipedia"
+      })
     }
   } catch {}
 
-  # 2. DuckDuckGo Multi-Website Search
+  # 2. Dictionary / Phonology IPA lookup ONLY for concept/term queries on single/short words
+  if ($intent -eq "concept_term" -and ($subject.Split(' ').Count -le 2)) {
+    try {
+      $dictWord = [System.Uri]::EscapeDataString($subject.ToLowerInvariant())
+      $dictResp = Invoke-RestMethod -Uri "https://api.dictionaryapi.dev/api/v2/entries/en/$dictWord" -Headers $headers -TimeoutSec 3
+      if ($dictResp -and $dictResp.Count -gt 0) {
+        $entry = $dictResp[0]
+        if ($entry.phonetic) { $pronunciation = [string]$entry.phonetic }
+        elseif ($entry.phonetics) {
+          $p = $entry.phonetics | Where-Object { $_.text } | Select-Object -First 1
+          if ($p) { $pronunciation = [string]$p.text }
+        }
+      }
+    } catch {}
+  }
+
+  # 3. DuckDuckGo Search for exact user question (collects diverse authoritative sites)
   try {
-    $ddgUrl = "https://html.duckduckgo.com/html/?q=$encoded"
+    $ddgUrl = "https://html.duckduckgo.com/html/?q=$encodedRaw"
     $ddgHtml = (Invoke-WebRequest -Uri $ddgUrl -Headers $headers -TimeoutSec 5 -UseBasicParsing).Content
     $linkMatches = [regex]::Matches($ddgHtml, '<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
     $snipMatches = [regex]::Matches($ddgHtml, '<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
 
-    $maxCount = [Math]::Min(3, $linkMatches.Count)
+    $maxCount = [Math]::Min(4, $linkMatches.Count)
     for ($i = 0; $i -lt $maxCount; $i++) {
       $rawHref = $linkMatches[$i].Groups[1].Value
       $title = Strip-Html $linkMatches[$i].Groups[2].Value
@@ -112,6 +164,7 @@ function Invoke-WebResearch([string]$query, [string]$area) {
 
       if ($finalUrl -match "^https?://" -and -not [string]::IsNullOrWhiteSpace($title)) {
         $hostName = ([System.Uri]$finalUrl).Host -replace "^www\.", ""
+        if ($hostName -eq "en.wikipedia.org" -and $wikiUrl) { continue }
         $webResults.Add([PSCustomObject]@{
           title   = $title
           url     = $finalUrl
@@ -119,40 +172,62 @@ function Invoke-WebResearch([string]$query, [string]$area) {
           source  = $hostName
         })
       }
+      if ($webResults.Count -ge 3) { break }
     }
   } catch {}
 
-  # 3. Google News RSS
-  try {
-    $gNewsUrl = "https://news.google.com/rss/search?q=$encoded&hl=en-PK&gl=PK&ceid=PK:en"
-    $rssRaw = (Invoke-WebRequest -Uri $gNewsUrl -Headers $headers -TimeoutSec 4 -UseBasicParsing).Content
-    [xml]$rssXml = $rssRaw
-    $items = $rssXml.rss.channel.item | Select-Object -First 2
-    foreach ($item in $items) {
-      if ($item.title -and $item.link) {
-        $pub = if ($item.source."#text") { $item.source."#text" } else { "Google News" }
-        $webResults.Add([PSCustomObject]@{
-          title   = [string]$item.title
-          url     = [string]$item.link
-          snippet = "Latest headline via $pub"
-          source  = $pub
-        })
+  # 4. For bio_history queries, also search historian/author perspectives
+  if ($intent -eq "bio_history" -and -not [string]::IsNullOrWhiteSpace($subject)) {
+    try {
+      $histQuery = [System.Uri]::EscapeDataString("$subject historians authors perspective")
+      $ddgHist = (Invoke-WebRequest -Uri "https://html.duckduckgo.com/html/?q=$histQuery" -Headers $headers -TimeoutSec 4 -UseBasicParsing).Content
+      $hLinks = [regex]::Matches($ddgHist, '<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+      $hSnips = [regex]::Matches($ddgHist, '<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+      $limit = [Math]::Min(2, $hLinks.Count)
+      for ($j = 0; $j -lt $limit; $j++) {
+        $href = $hLinks[$j].Groups[1].Value
+        if ($href -match "uddg=([^&]+)") { $href = [System.Uri]::UnescapeDataString($Matches[1]) }
+        $t = Strip-Html $hLinks[$j].Groups[2].Value
+        $s = if ($j -lt $hSnips.Count) { Strip-Html $hSnips[$j].Groups[1].Value } else { "" }
+        if ($href -match "^https?://" -and $s.Length -gt 25) {
+          $hName = ([System.Uri]$href).Host -replace "^www\.", ""
+          $perspectives.Add([PSCustomObject]@{ title = $t; url = $href; snippet = $s; source = $hName })
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
-  $googleLinks = @(
-    [PSCustomObject]@{ label = "Google Search"; url = "https://www.google.com/search?q=$encodedRaw"; primary = $true },
-    [PSCustomObject]@{ label = "Google News"; url = "https://news.google.com/search?q=$encoded"; primary = $false },
-    [PSCustomObject]@{ label = "Google Scholar"; url = "https://scholar.google.com/scholar?q=$encoded"; primary = $false }
-  )
+  # 5. Google News ONLY when intent is current_news or politics
+  if ($intent -eq "current_news" -or $intent -eq "politics") {
+    try {
+      $gNewsUrl = "https://news.google.com/rss/search?q=$encodedSubject&hl=en-PK&gl=PK&ceid=PK:en"
+      $rssRaw = (Invoke-WebRequest -Uri $gNewsUrl -Headers $headers -TimeoutSec 4 -UseBasicParsing).Content
+      [xml]$rssXml = $rssRaw
+      $items = $rssXml.rss.channel.item | Select-Object -First 2
+      foreach ($item in $items) {
+        if ($item.title -and $item.link) {
+          $pub = if ($item.source."#text") { $item.source."#text" } else { "News" }
+          $webResults.Add([PSCustomObject]@{
+            title   = [string]$item.title
+            url     = [string]$item.link
+            snippet = [string]$item.title
+            source  = $pub
+          })
+        }
+      }
+    } catch {}
+  }
+
+  $finalResults = @($webResults | Select-Object -First 3)
 
   return [PSCustomObject]@{
-    query       = $cleanQuery
-    keywords    = $keywords
-    summary     = $wikiSummary
-    webResults  = $webResults
-    googleLinks = $googleLinks
+    query         = $cleanQuery
+    subject       = $subject
+    intent        = $intent
+    summary       = $wikiExtract
+    pronunciation = $pronunciation
+    webResults    = $finalResults
+    perspectives  = @($perspectives | Select-Object -First 2)
   }
 }
 
@@ -189,7 +264,6 @@ try {
         continue
       }
 
-      # Drain headers
       while ($true) {
         $line = $reader.ReadLine()
         if ([string]::IsNullOrEmpty($line)) { break }
