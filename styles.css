@@ -298,6 +298,13 @@ body {
   margin: 0 0 9px;
 }
 
+.section-subhead {
+  margin: 12px 0 5px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--neon-cyan);
+}
+
 .response-body ul,
 .response-body ol {
   margin: 4px 0 10px;
