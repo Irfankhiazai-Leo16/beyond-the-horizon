@@ -171,7 +171,7 @@ function Analyze-Grammar([string]$rawText) {
   return [PSCustomObject]@{
     writtenLang   = $lang
     isClean       = ($issues.Count -eq 0)
-    issues        = @($issues)
+    issues        = $issues.ToArray()
     correctedText = $corrected
   }
 }
@@ -397,8 +397,8 @@ function Collect-LiveWebData([string]$query, [string]$intent, [string]$subject) 
   return [PSCustomObject]@{
     wikiExtract   = $wikiExtract
     pronunciation = $pronunciation
-    facts         = @($facts | Select-Object -First 3)
-    refs          = @($refs | Select-Object -First 3)
+    facts         = @($facts.ToArray() | Select-Object -First 3)
+    refs          = @($refs.ToArray() | Select-Object -First 3)
   }
 }
 
@@ -533,16 +533,30 @@ function Send-HttpResponse([System.Net.Sockets.NetworkStream]$stream, [int]$code
   if ($body.Length -gt 0) { $stream.Write($body, 0, $body.Length) }
 }
 
-function Read-RequestBody([System.IO.StreamReader]$reader, [int]$contentLength) {
+function Read-HttpHeaders([System.IO.Stream]$stream) {
+  $ms = New-Object System.IO.MemoryStream
+  $prev3 = 0; $prev2 = 0; $prev1 = 0
+  while ($true) {
+    $b = $stream.ReadByte()
+    if ($b -lt 0) { break }
+    $ms.WriteByte([byte]$b)
+    if ($prev3 -eq 13 -and $prev2 -eq 10 -and $prev1 -eq 13 -and $b -eq 10) { break }
+    $prev3 = $prev2; $prev2 = $prev1; $prev1 = $b
+    if ($ms.Length -gt 16384) { break }
+  }
+  return [System.Text.Encoding]::ASCII.GetString($ms.ToArray())
+}
+
+function Read-ExactBodyBytes([System.IO.Stream]$stream, [int]$contentLength) {
   if ($contentLength -le 0) { return "" }
-  $buf = New-Object char[] $contentLength
+  $buf = New-Object byte[] $contentLength
   $read = 0
   while ($read -lt $contentLength) {
-    $n = $reader.Read($buf, $read, $contentLength - $read)
+    $n = $stream.Read($buf, $read, $contentLength - $read)
     if ($n -le 0) { break }
     $read += $n
   }
-  return (-join $buf[0..($read - 1)])
+  return [System.Text.Encoding]::UTF8.GetString($buf, 0, $read)
 }
 
 try {
@@ -550,15 +564,22 @@ try {
     $client = $Listener.AcceptTcpClient()
     try {
       $stream = $client.GetStream()
-      $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8, $false, 4096, $true)
-      $requestLine = $reader.ReadLine()
-      if ([string]::IsNullOrWhiteSpace($requestLine)) { $client.Close(); continue }
+      $stream.ReadTimeout = 5000
+      $rawHeaders = Read-HttpHeaders $stream
+      if ([string]::IsNullOrWhiteSpace($rawHeaders)) { $client.Close(); continue }
 
+      $headerLines = $rawHeaders -split "\r\n"
+      $requestLine = $headerLines[0]
       $contentLength = 0
-      while ($true) {
-        $line = $reader.ReadLine()
-        if ([string]::IsNullOrEmpty($line)) { break }
-        if ($line -match "^Content-Length:\s*(\d+)") { $contentLength = [int]$Matches[1] }
+      $expectContinue = $false
+      foreach ($hl in ($headerLines | Select-Object -Skip 1)) {
+        if ($hl -match "^Content-Length:\s*(\d+)") { $contentLength = [int]$Matches[1] }
+        if ($hl -match "^Expect:\s*100-continue") { $expectContinue = $true }
+      }
+
+      if ($expectContinue) {
+        $contBytes = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 100 Continue`r`n`r`n")
+        $stream.Write($contBytes, 0, $contBytes.Length)
       }
 
       $tokens = $requestLine.Split(' ')
@@ -567,7 +588,7 @@ try {
       $urlPath = ($rawTarget.Split('?'))[0]
 
       if ($method -eq "POST" -and $urlPath -eq "/api/clarify") {
-        $bodyRaw = Read-RequestBody $reader $contentLength
+        $bodyRaw = Read-ExactBodyBytes $stream $contentLength
         $req = $bodyRaw | ConvertFrom-Json
         $prompt = [string]$req.prompt
         $grammar = Analyze-Grammar $prompt
@@ -588,7 +609,7 @@ try {
       }
 
       if ($method -eq "POST" -and $urlPath -eq "/api/ask") {
-        $bodyRaw = Read-RequestBody $reader $contentLength
+        $bodyRaw = Read-ExactBodyBytes $stream $contentLength
         $req = $bodyRaw | ConvertFrom-Json
         $prompt = [string]$req.prompt
         $details = [string]$req.details
@@ -647,7 +668,13 @@ try {
       $bytes = [System.IO.File]::ReadAllBytes($fullFile)
       Send-HttpResponse $stream 200 "OK" $ctype $bytes
     } catch {
-      # Ignore transient socket errors
+      Write-Host "Request error at line $($_.InvocationInfo.ScriptLineNumber):" $_.Exception.Message -ForegroundColor Red
+      Write-Host $_.ScriptStackTrace -ForegroundColor Yellow
+      try {
+        $errMsg = "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+        $errBytes = [System.Text.Encoding]::UTF8.GetBytes("{`"error`":`"$($errMsg -replace '"','\"')`"}")
+        Send-HttpResponse $stream 500 "Internal Server Error" "application/json; charset=utf-8" $errBytes
+      } catch {}
     } finally {
       $client.Close()
     }
