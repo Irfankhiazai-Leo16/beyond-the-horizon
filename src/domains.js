@@ -1,5 +1,5 @@
-// Domain Routing & Answer Synthesizer
-// Weaves interactive Google & multi-website links directly inside the response prose.
+// Intent-Aware Answer Synthesizer
+// Direct, concise answers with adaptive sections (only when relevant) and 1-3 inline references.
 
 (function (H) {
   const AREAS = {
@@ -14,309 +14,325 @@
     if (selectedArea && selectedArea !== "all") return selectedArea;
     const lower = (text || "").toLowerCase();
 
-    if (
-      /(note|notes|test|exam|quiz|mcq|syllabus|textbook|book|chapter|study|board|matric|fsc|class|grade|taleem|imtihan|sabaq|kitab|nisab)/i.test(
-        lower
-      )
-    ) {
-      return "education";
-    }
-
-    if (
-      /(symptom|symptoms|sign|fever|cough|pain|headache|chest|stomach|rash|dizzy|fatigue|bp|blood pressure|sugar|diabetes|doctor|medicine|treatment|health|disease|illness|sehat|bukhar|dard|khansi|ilaj|dawa|marz)/i.test(
-        lower
-      )
-    ) {
+    if (/(symptom|fever|cough|pain|headache|chest|stomach|rash|dizzy|diabetes|blood pressure|treatment|medicine|doctor|bukhar|dard|ilaj|dawa)/i.test(lower)) {
       return "health";
     }
-
-    if (
-      /(stress|anxiety|depress|future|career|confused|hopeless|psycholog|mental|counsel|motivation|focus|worry|need of the hour|pareshan|mustaqbil|zehni|nafsiyat|hausla|fikr)/i.test(
-        lower
-      )
-    ) {
+    if (/(syllabus|textbook|exam|test prep|quiz|mcq|make notes|short notes|imtihan|nisab|kitab)/i.test(lower)) {
+      return "education";
+    }
+    if (/(stress|anxiety|depress|future career|mental|psycholog|need of the hour|pareshan|zehni|nafsiyat)/i.test(lower)) {
       return "psychology";
     }
-
-    if (
-      /(politic|party|election|vote|manifesto|government|leader|parliament|constituency|democracy|neutral|siyasat|siyasi|awam|hakoomat|manshoor)/i.test(
-        lower
-      )
-    ) {
+    if (/(political party|election|manifesto|neutral observer|parliament|siyasat|awam|hakoomat)/i.test(lower)) {
       return "politics";
     }
-
     return "all";
   }
 
-  function extractTopicPhrase(prompt) {
-    const stop = new Set([
-      "please", "tell", "me", "give", "make", "suggest", "discuss", "about", "what", "how",
-      "why", "when", "where", "which", "who", "collaborate", "with", "my", "your", "our",
-      "their", "for", "and", "the", "a", "an", "to", "of", "in", "on", "is", "are", "have",
-      "has", "need", "want", "act", "as", "compare", "ideal", "scenario", "kya", "hai",
-      "hain", "mujhe", "batao", "batayein", "kaise", "ke", "ki", "ka", "aur", "se", "ko"
-    ]);
-    const words = (prompt || "")
-      .replace(/[^A-Za-z0-9\s-]/g, " ")
-      .split(/\s+/)
-      .filter((w) => w.length > 2 && !stop.has(w.toLowerCase()))
-      .slice(0, 4);
-    return words.join(" ") || "this topic";
+  function splitSentences(text) {
+    return String(text || "")
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 10);
   }
 
-  function buildInlineExploration(prompt, area, writtenLang, knowledge) {
-    const topic = extractTopicPhrase(prompt);
-    const encTopic = encodeURIComponent(topic);
-    const encFull = encodeURIComponent((prompt || topic).trim());
-    const results = knowledge?.webResults || [];
-    const primarySite = results[0];
-    const secondarySite = results[1];
+  function formatInlineRefs(items, writtenLang, limit = 3) {
+    const valid = (items || []).filter((r) => r && r.url && r.title).slice(0, limit);
+    if (valid.length === 0) return "";
 
-    const googleSearchUrl = `https://www.google.com/search?q=${encFull}`;
-    const historyUrl = `https://www.google.com/search?q=${encodeURIComponent(topic + " history and origin")}`;
-    const newsUrl = `https://news.google.com/search?q=${encTopic}`;
-    const scholarUrl = `https://scholar.google.com/scholar?q=${encTopic}`;
+    const linked = valid.map((r) => `[${r.source || r.title}](${r.url})`);
+    if (writtenLang === "roman_ur") {
+      return `Mazeed parhne ke liye ${linked.join(", ")} dekhein.`;
+    }
+    return `For further reading, check ${linked.join(", ")}.`;
+  }
 
-    const lines = [];
+  function buildBioHistory(prompt, writtenLang, knowledge) {
+    const sentences = splitSentences(knowledge?.summary || "");
+    const directLead = sentences.slice(0, 2).join(" ");
+    const historyTail = sentences.slice(2, 4).join(" ");
+    const refs = (knowledge?.webResults || []).slice(0, 3);
+    const persp = (knowledge?.perspectives || []).slice(0, 2);
+    const subject = knowledge?.subject || "this topic";
 
-    if (knowledge?.summary) {
-      const overview = primarySite?.url
-        ? `${knowledge.summary} ([read more on ${primarySite.source || "Wikipedia"}](${primarySite.url}))`
-        : knowledge.summary;
-      lines.push(`- **Overview:** ${overview}`);
+    const parts = [];
+
+    if (directLead) {
+      parts.push(directLead);
+    } else if (writtenLang === "roman_ur") {
+      parts.push(`${subject} ke mutalliq dastiyab maloomat aur tareekhi hawale neechay diye gaye hain.`);
+    } else {
+      parts.push(`Here are the key historical facts available for **${subject}**.`);
     }
 
-    if (secondarySite?.snippet && secondarySite?.url) {
-      lines.push(
-        `- **From ${secondarySite.source || "Web"}:** ${secondarySite.snippet} — [open ${secondarySite.title}](${secondarySite.url}).`
+    if (historyTail || persp.length > 0) {
+      parts.push(writtenLang === "roman_ur" ? "### Tareekh aur Muqarrareen ki Raye" : "### Historical Context & Perspectives");
+      if (historyTail) {
+        parts.push(historyTail);
+      }
+      for (const p of persp) {
+        parts.push(`- **${p.source}:** ${p.snippet} — [read source](${p.url})`);
+      }
+    }
+
+    const refLine = formatInlineRefs(refs, writtenLang, 3);
+    if (refLine) parts.push(refLine);
+
+    return parts.join("\n\n");
+  }
+
+  function buildConceptTerm(prompt, writtenLang, knowledge) {
+    const sentences = splitSentences(knowledge?.summary || "");
+    const directLead = sentences.slice(0, 2).join(" ");
+    const historyTail = sentences.slice(2, 4).join(" ");
+    const subject = knowledge?.subject || "this concept";
+    const refs = (knowledge?.webResults || []).slice(0, 3);
+
+    const parts = [];
+    if (directLead) {
+      parts.push(directLead);
+    } else {
+      parts.push(
+        writtenLang === "roman_ur"
+          ? `**${subject}** ek aham istalah/mauzoo hai jis ki wazahat aur tareekh neechay darj hai.`
+          : `**${subject}** refers to the core concept described across the referenced sources below.`
       );
     }
 
-    if (writtenLang === "roman_ur") {
-      let explore = `- **Mazeed Maloomat aur Links:** Agar aap **${topic}** ki tafseel dekhna chahte hain to [Google par mukammal maloomat dekhein](${googleSearchUrl})`;
-      if (primarySite?.url) {
-        explore += ` ya [${primarySite.title}](${primarySite.url}) par click karein`;
-      }
-      explore += `. Agar aap is ki tareekh aur pas-e-manzar jan'na chahte hain to [is ki history yahan parhein](${historyUrl})`;
-      if (area === "politics" || area === "all") {
-        explore += `, aur taza khabron ke liye [Google News dekhein](${newsUrl}).`;
-      } else {
-        explore += `, aur research papers ke liye [Google Scholar check karein](${scholarUrl}).`;
-      }
-      lines.push(explore);
-    } else {
-      let explore = `- **Explore Further:** If you want full details on **${topic}**, click to [search Google for ${topic}](${googleSearchUrl})`;
-      if (primarySite?.url) {
-        explore += ` or read [${primarySite.title}](${primarySite.url})`;
-      }
-      explore += `. If you want to learn its background and history, click here to [explore the history of ${topic}](${historyUrl})`;
-      if (area === "politics" || area === "all") {
-        explore += `, or follow [latest updates on Google News](${newsUrl}).`;
-      } else {
-        explore += `, or inspect [research on Google Scholar](${scholarUrl}).`;
-      }
-      lines.push(explore);
+    // Pronunciation & Key Terms ONLY when relevant (concepts/places/terms)
+    const ipa = knowledge?.pronunciation;
+    if (ipa || subject.split(/\s+/).length <= 3) {
+      parts.push(writtenLang === "roman_ur" ? "### Talaffuz aur Aham Alfaz" : "### Pronunciation & Key Terms");
+      const pronLine = ipa
+        ? `**${subject}** is pronounced \`${ipa}\`.`
+        : `**${subject}** — focus on its standard phonetic syllables and domain-specific terminology.`;
+      parts.push(pronLine);
     }
 
-    return lines.join("\n");
+    if (historyTail) {
+      parts.push(writtenLang === "roman_ur" ? "### Pas-e-Manzar aur Tareekh" : "### Background & History");
+      parts.push(historyTail);
+    }
+
+    const refLine = formatInlineRefs(refs, writtenLang, 3);
+    if (refLine) parts.push(refLine);
+
+    return parts.join("\n\n");
+  }
+
+  function buildCurrentOrGeneral(prompt, writtenLang, knowledge) {
+    const sentences = splitSentences(knowledge?.summary || "");
+    const directLead = sentences.slice(0, 3).join(" ");
+    const refs = (knowledge?.webResults || []).slice(0, 3);
+
+    const parts = [];
+    if (directLead) {
+      parts.push(directLead);
+    } else if (refs.length > 0 && refs[0].snippet) {
+      parts.push(refs[0].snippet);
+    } else {
+      const qEnc = encodeURIComponent(prompt.trim());
+      return writtenLang === "roman_ur"
+        ? `Is sawal par mazeed sahih maloomat ke liye [Google par tafseel dekhein](https://www.google.com/search?q=${qEnc}).`
+        : `To check live details for your question, you can [explore results on Google](https://www.google.com/search?q=${qEnc}).`;
+    }
+
+    // Include up to 2 crisp supporting web points if distinct from lead
+    for (const r of refs.slice(0, 2)) {
+      if (r.snippet && !directLead.includes(r.snippet.slice(0, 25))) {
+        parts.push(`- ${r.snippet} ([${r.source}](${r.url}))`);
+      }
+    }
+
+    const refLine = formatInlineRefs(refs, writtenLang, 3);
+    if (refLine) parts.push(refLine);
+
+    return parts.join("\n\n");
   }
 
   function buildEducation(prompt, writtenLang, options, knowledge, length) {
     const lower = prompt.toLowerCase();
-    const textbook = options.textbook || "Specified Textbook / Board";
-    const eduMode =
-      options.eduMode && options.eduMode !== "auto"
-        ? options.eduMode
-        : /syllabus|plan|schedule|assign|chapter|nisab/.test(lower)
-          ? "syllabus"
-          : /test|exam|quiz|mcq|imtihan/.test(lower)
-            ? "test"
-            : "notes";
+    const textbook = options.textbook || "your textbook";
+    const eduMode = /syllabus|plan|schedule|assign|chapter|nisab/.test(lower)
+      ? "syllabus"
+      : /test|exam|quiz|mcq|imtihan/.test(lower)
+        ? "test"
+        : "notes";
 
-    const topicMatch = prompt.match(/(?:on|for|about|of|par|keliye)\s+([A-Za-z0-9\s\-]{3,42})/i);
-    const topic = topicMatch ? topicMatch[1].trim() : extractTopicPhrase(prompt);
-    const inlineLinks = buildInlineExploration(prompt, "education", writtenLang, knowledge);
+    const topic = knowledge?.subject || prompt.slice(0, 48).trim();
+    const refs = (knowledge?.webResults || []).slice(0, 2);
+    const sentences = splitSentences(knowledge?.summary || "").slice(0, 2).join(" ");
+
+    const parts = [];
+    if (sentences) parts.push(sentences);
 
     if (writtenLang === "roman_ur") {
-      const core =
-        eduMode === "syllabus"
-          ? `- **Kitab / Board:** ${textbook} | **Topic:** ${topic}
-- **Syllabus Plan:** Rozana 1 chapter cover karein (pehle definitions aur concepts, phir exercises aur 10 MCQs).
-- **Revision:** Har 4th day pichle topics ka short mock test lein.`
-          : eduMode === "test"
-            ? `- **Test Prep (${textbook}):** ${topic}
-- **3 Practice Questions:** (1) Core definition aur 2 examples likhein. (2) Main law/principle explain karein. (3) 5 MCQs solve kar ke time check karein.`
-            : `- **Short Notes (${textbook}):** ${topic}
-- **Asaan Formula:** Har topic ko **Definition -> Main Steps -> Example** mein 3 short bullets mein likhein.`;
-
-      return `**Education Guidance:**\n${core}\n${inlineLinks}`;
+      if (eduMode === "syllabus") {
+        parts.push(`**${textbook} (${topic}):** Rozana 1 chapter cover karein — pehle definitions aur concepts, phir chapter exercises aur 10 MCQs, aur har chauthe din short revision test dein.`);
+      } else if (eduMode === "test") {
+        parts.push(`**${topic} Test Prep (${textbook}):**\n1. Core definition aur 2 misalein likhein.\n2. Asal law/principle ko 3 lines mein samjhayein.\n3. 5 MCQs bina dekhe solve kar ke waqt check karein.`);
+      } else {
+        parts.push(`**${topic} Short Notes (${textbook}):** Is topic ko **Definition → Asal Tareeqa → 1 Wazeh Misal** ke 3 points mein yaad rakhein aur foran 5 mukhtasar sawal solve karein.`);
+      }
+    } else {
+      if (eduMode === "syllabus") {
+        parts.push(`For **${topic}** (${textbook}), split the syllabus into daily units: learn core definitions first, solve chapter exercises with 10 MCQs per unit, and take a timed mock quiz every fourth day.`);
+      } else if (eduMode === "test") {
+        parts.push(`Quick self-test for **${topic}** (${textbook}):\n1. Define the core concept in two sentences.\n2. Give two real-world examples or formulas.\n3. Contrast it with its closest related concept.`);
+      } else {
+        parts.push(`To master **${topic}** (${textbook}), condense each heading into **Definition → Mechanism → Key Example**, then test yourself on five short questions immediately.`);
+      }
     }
 
-    const core =
-      eduMode === "syllabus"
-        ? `- **Textbook / Scope:** ${textbook} | **Focus:** ${topic}
-- **3-Phase Syllabus Plan:** (1) Read chapter concepts & key definitions, (2) Solve exercises + 10 MCQs per unit, (3) Take 1 timed revision quiz.
-${length === "detailed" ? "- **Weekly Check:** Reserve Day 6 for weak topics and past-paper questions." : ""}`
-        : eduMode === "test"
-          ? `- **Test Prep (${textbook}):** ${topic}
-- **3 Quick Self-Test Prompts:** (1) Define the core idea in 2 lines, (2) Write 2 real-world examples/formulas, (3) Compare it with its closest related concept.`
-          : `- **Concise Notes (${textbook}):** ${topic}
-- **Structure:** Break into **Definition -> Mechanism -> 1 Key Example**, then practice 5 short questions right away.`;
+    if (length === "detailed" && refs.length > 0) {
+      parts.push(formatInlineRefs(refs, writtenLang, 2));
+    } else if (refs.length > 0) {
+      parts.push(formatInlineRefs(refs, writtenLang, 2));
+    }
 
-    return `**Education Guidance:**\n${core}\n${inlineLinks}`;
+    return parts.join("\n\n");
   }
 
   const SYMPTOM_KB = [
     {
       match: /(chest pain|shortness of breath|difficulty breathing|faint|unconscious|stroke|seene mein dard|saans)/i,
-      label: "Urgent Cardiopulmonary / Emergency Signs",
-      en: "Seek **immediate emergency medical care (ER / 1122)** — chest pain, breathing trouble, or fainting needs urgent ECG and clinical review.",
-      roman: "**Fori emergency (ER / 1122) jayein** — seene mein dard ya saans ki takleef mein fori ECG aur doctor checkup zaroori hai.",
-      specialist: "Emergency / Cardiologist",
-      tests: "ECG, Chest X-ray, Pulse Oximetry"
+      en: "Chest pain, breathing difficulty, or fainting requires **immediate emergency care (ER / 1122)** for an urgent ECG and clinical evaluation.",
+      roman: "Seene mein dard, saans ki takleef ya behoshi mein **fori emergency (ER / 1122)** jayein taa-ke ECG aur doctor checkup ho sake."
     },
     {
       match: /(fever|chills|body ache|flu|cough|sore throat|cold|bukhar|khansi|zukam|gala)/i,
-      label: "Febrile / Respiratory Signs",
-      en: "Rest, hydrate with water/ORS, track temperature every 6 hours, and avoid unprescribed antibiotics.",
-      roman: "Aaram karein, pani/ORS zyada piyein, har 6 ghante baad bukhar check karein, aur bina doctor ke antibiotic na lein.",
-      specialist: "General Physician (GP)",
-      tests: "CBC, Malaria/Dengue/Typhoid test if fever > 3 days"
+      en: "Fever with cough or body ache commonly points to a viral or respiratory infection. Rest, drink water/ORS, track your temperature every 6 hours, avoid unprescribed antibiotics, and see a **General Physician** (consider CBC or dengue/malaria/typhoid tests if fever lasts over 3 days).",
+      roman: "Bukhar, khansi aur badan dard aam taur par viral ya saans ke infection ki alamat hoti hai. Aaram karein, pani/ORS piyein, har 6 ghante baad bukhar check karein, bina doctor ke antibiotic na lein, aur 3 din se zyada bukhar rahe to **General Physician** ko dikhayein."
     },
     {
       match: /(headache|migraine|dizzy|vertigo|sar dard|chakkar)/i,
-      label: "Headache / Neurological Signs",
-      en: "Check hydration, sleep, screen strain, and blood pressure. Seek prompt care if paired with blurred vision or severe sudden onset.",
-      roman: "Pani ki kami, neend aur blood pressure check karein; agar nazar dhundli ho ya dard tez ho to fori doctor ko dikhayein.",
-      specialist: "General Physician / Neurologist",
-      tests: "Blood Pressure & Vision check"
+      en: "Check hydration, sleep, screen strain, and blood pressure. Rest in a quiet room, and consult a **physician or neurologist** promptly if paired with blurred vision or sudden severe pain.",
+      roman: "Pani ki kami, neend aur blood pressure check karein; agar nazar dhundli ho ya dard achanak tez ho to fori doctor se mashwara karein."
     },
     {
       match: /(stomach|abdomen|nausea|vomit|diarrhea|acidity|gas|pait|ulti|dast|maida)/i,
-      label: "Gastrointestinal Signs",
-      en: "Use ORS hydration and light foods (rice, banana, yogurt); avoid spicy meals and see a doctor if pain is severe or persistent.",
-      roman: "ORS aur halka khana (chawal, kela, dahi) lein; mirch-masalay se parhez karein aur tez dard par doctor se milen.",
-      specialist: "General Physician / Gastroenterologist",
-      tests: "Stool R/E, H. pylori / Ultrasound if persistent"
+      en: "Focus on ORS hydration and bland foods (rice, banana, yogurt), avoid spicy meals, and consult a **physician or gastroenterologist** if pain is severe or persistent.",
+      roman: "ORS aur halka khana (chawal, kela, dahi) istemal karein, mirch-masalay se parhez karein, aur tez ya musalsal dard par doctor se milen."
     },
     {
       match: /(sugar|diabetes|bp|blood pressure|hypertension)/i,
-      label: "Metabolic / Blood Pressure Signs",
-      en: "Log 3 days of fasting/post-meal readings, cut excess salt/sugar, walk daily, and review medicine doses with your doctor.",
-      roman: "3 din ke sugar/BP readings note karein, namak/meetha kam karein, aur doctor ke mashware se dawa adjust karwayein.",
-      specialist: "Physician / Endocrinologist",
-      tests: "HbA1c, Fasting Glucose, Lipid Profile"
+      en: "Track 3 days of fasting/post-meal readings, reduce excess salt or refined sugar, walk daily, and let your **physician or endocrinologist** adjust medication safely.",
+      roman: "3 din ke sugar/BP readings note karein, namak aur meetha kam karein, aur doctor ke mashware se dawa adjust karwayein."
     }
   ];
 
-  function buildHealth(prompt, writtenLang, knowledge, length) {
+  function buildHealth(prompt, writtenLang, knowledge) {
     const primary = SYMPTOM_KB.find((s) => s.match.test(prompt));
-    const inlineLinks = buildInlineExploration(prompt, "health", writtenLang, knowledge);
+    const refs = (knowledge?.webResults || []).slice(0, 2);
+    const parts = [];
 
-    if (writtenLang === "roman_ur") {
-      const body = primary
-        ? `- **Pehchani Gayi Alamat:** ${primary.label}
-- **Munasib Mashwara:** ${primary.roman}
-- **Specialist aur Tests:** **${primary.specialist}** (${primary.tests}).`
-        : `- **Alamat Clear Karein:** Kitne din se masla hai, bukhar ya dard ki shiddat kitni hai batayein.
-- **Hifazati Qadam:** Pani zyada piyein, aaram karein, aur khud se tez dawaiyan na lein.`;
-      return `**Health Guidance:**\n${body}\n${inlineLinks}\n- *Note: Yeh ibtidai maloomat hai; sahi ilaj ke liye licensed doctor se checkup zaroor karwayein.*`;
+    if (primary) {
+      parts.push(writtenLang === "roman_ur" ? primary.roman : primary.en);
+    } else {
+      parts.push(
+        writtenLang === "roman_ur"
+          ? "Behtar mashware ke liye batayein ke alamat kitne din se hain aur shiddat kitni hai; tab tak pani zyada piyein, aaram karein, aur khud se tez dawa na lein."
+          : "Share how many days the symptoms have lasted and their severity; meanwhile stay hydrated, rest, and avoid self-medicating."
+      );
     }
 
-    const body = primary
-      ? `- **Identified Pattern:** ${primary.label}
-- **Recommended Action:** ${primary.en}
-- **Specialist & Checks:** **${primary.specialist}** (${primary.tests}).
-${length === "detailed" ? "- **Red Flags:** High persistent fever (>102°F), confusion, or chest tightness requires urgent ER evaluation." : ""}`
-      : `- **Clarify Your Signs:** Share duration (days), severity, and key signs (fever, pain site, rash, breathing).
-- **Safe First Steps:** Hydrate, rest, log temperature/BP, and avoid self-medicating with antibiotics.`;
+    if (refs.length > 0 && refs[0].snippet) {
+      parts.push(`${splitSentences(refs[0].snippet).slice(0, 2).join(" ")} ([${refs[0].source}](${refs[0].url}))`);
+    }
 
-    return `**Health Guidance:**\n${body}\n${inlineLinks}\n- *Disclaimer: Informational guidance only — confirm diagnosis and prescriptions with a licensed doctor.*`;
+    const extraRefs = refs.slice(1, 3);
+    if (extraRefs.length > 0) {
+      parts.push(formatInlineRefs(extraRefs, writtenLang, 2));
+    }
+
+    parts.push(
+      writtenLang === "roman_ur"
+        ? "*Yeh sirf ibtidai rehnumai hai; sahih tashkhees ke liye licensed doctor se checkup zaroor karwayein.*"
+        : "*Informational guidance only — confirm diagnosis and prescriptions with a licensed physician.*"
+    );
+
+    return parts.join("\n\n");
   }
 
-  function buildPsychology(prompt, writtenLang, knowledge, length) {
-    const inlineLinks = buildInlineExploration(prompt, "psychology", writtenLang, knowledge);
+  function buildPsychology(prompt, writtenLang, knowledge) {
+    const refs = (knowledge?.webResults || []).slice(0, 2);
+    const parts = [];
 
     if (writtenLang === "roman_ur") {
-      return `**Psychology & Need of the Hour:**
-- **Maujooda Haalat:** Mustaqbil ki fikr ya zehni dabao ek natural signal hai — is ka matlab hai ke aap apni zindagi ko behtar banana chahte hain.
-- **Waqt ki Zaroorat (Need of the Hour):** Poore saal ka bojh aaj na uthayein; sirf **agle 24 ghante** ka ek chhota, practical goal set karein.
-- **3 Asaan Qadam:** (1) 4-6 breathing karein, (2) apni top 1 tension kagaz par likh kar us ka pehla hal chunein, (3) kisi bharosemand dost ya counselor se baat karein.
-${inlineLinks}`;
+      parts.push("Mustaqbil ki fikr ya zehni dabao ek fitri ishara hai ke aap apni zindagi behtar banana chahte hain. Poore saal ka bojh aaj uthane ke bajaye sirf **agle 24 ghante** ka ek chhota, practical qadam chunein: 4-6 breathing karein, apni top tension kagaz par likhein, aur kisi bharosemand shakhs ya counselor se baat karein.");
+    } else {
+      parts.push("Uncertainty about the future is a normal signal that you care about direction, not a sign of failure. The need of the hour is separating what you control today from what you cannot yet control: take three slow 4-second inhale / 6-second exhale breaths, pick one 30-minute task that moves you forward today, and talk through your plan with a trusted mentor or counselor.");
     }
 
-    return `**Psychology — Future & Need of the Hour:**
-- **Current Situation Perspective:** Uncertainty about the future is a normal signal that you care about direction, not a failure.
-- **The Need of the Hour:** Separate *what you control today* (skills, routine, habits, outreach) from *what you cannot control yet*.
-- **3 Immediate Steps:** (1) 3 slow 4-sec inhale / 6-sec exhale breaths, (2) Pick one 30-minute anchor task for today, (3) Talk through your plan with a mentor or licensed counselor.
-${length === "detailed" ? '- **Cognitive Reframe:** Replace "What if everything fails?" with "What is my smallest reliable next step?"' : ""}
-${inlineLinks}`;
+    if (refs.length > 0) {
+      parts.push(formatInlineRefs(refs, writtenLang, 2));
+    }
+
+    return parts.join("\n\n");
   }
 
   function buildPolitics(prompt, writtenLang, options, knowledge) {
     const mode = options.politicsMode || "both";
     const party = (options.partyName || "Your Party").trim();
-    const inlineLinks = buildInlineExploration(prompt, "politics", writtenLang, knowledge);
+    const refs = (knowledge?.webResults || []).slice(0, 3);
+    const parts = [];
 
     if (writtenLang === "roman_ur") {
-      let out = `**Politics — Collaborator & Neutral Observer:**\n`;
       if (mode === "collaborator" || mode === "both") {
-        out += `- **Party Strategy (${party}):** Awam ka bharosa jeetne ke liye taleem, sehat, saaf pani, aur rozgar par wazeh 100-day targets aur local feedback system banayein.\n`;
+        parts.push(`**${party} Strategy:** Awam ka bharosa jeetne ke liye taleem, sehat, saaf pani, aur rozgar par wazeh 100-day targets aur local feedback system banayein.`);
       }
       if (mode === "observer" || mode === "both") {
-        out += `- **Neutral Observer (Ideal Standard):** Kisi bhi party ka asal mayar awami khidmat se parakha jata hai:
+        parts.push(`**Neutral Observer Benchmark:** Kisi bhi jamaat ka asal mayar naaron ke bajaye awami delivery par hota hai:
 
 | Ideal Pillar | Awam ki Zaroorat | Neutral Check |
 | :--- | :--- | :--- |
 | **Taleem & Sehat** | Active schools, clinics aur dawaiyan | Kya local budget awam tak pohanch raha hai? |
 | **Maashiyat & Rozgar** | Mehangai par qaboo aur youth skills | Kya aam gharane ki aamdani barh rahi hai? |
 | **Qanoon & Merit** | Open audits aur merit par bharti | Kya public funds ka hisab maujood hai? |
-| **Local Government** | Mazboot municipal aur zila councils | Kya muqami masail wahin hal ho rahe hain? |`;
+| **Local Government** | Mazboot municipal councils | Kya muqami masail wahin hal ho rahe hain? |`);
       }
-      return `${out.trim()}\n${inlineLinks}`;
-    }
-
-    let out = `**Politics — Dual Civic Perspective:**\n`;
-    if (mode === "collaborator" || mode === "both") {
-      out += `- **Party Collaborator (${party}):** Focus manifesto and field work on measurable constituency delivery — functional schools, primary clinics, clean water, youth skills, and transparent town halls.\n`;
-    }
-    if (mode === "observer" || mode === "both") {
-      out += `- **Neutral Observer vs. Ideal Political Scenario:**
+    } else {
+      if (mode === "collaborator" || mode === "both") {
+        parts.push(`For **${party}**, build public trust by pairing constituency priorities—working schools, primary clinics, clean water, and youth jobs—with measurable 100-day milestones.`);
+      }
+      if (mode === "observer" || mode === "both") {
+        parts.push(`From a **neutral observer** standpoint, any party should be judged by public delivery against ideal standards:
 
 | Ideal Pillar | Public Need | Neutral Check |
 | :--- | :--- | :--- |
 | **Education & Health** | Working schools, clinics & medicines | Are local facilities actually funded? |
 | **Economy & Jobs** | Inflation relief & youth skills | Are real household incomes rising? |
 | **Rule of Law & Merit** | Open audits & transparent hiring | Are public contracts accountable? |
-| **Local Governance** | Empowered municipal councils | Can citizens solve civic issues locally? |`;
+| **Local Governance** | Empowered municipal councils | Can citizens solve civic issues locally? |`);
+      }
     }
 
-    return `${out.trim()}\n${inlineLinks}`;
-  }
-
-  function buildOmni(prompt, writtenLang, knowledge) {
-    const inlineLinks = buildInlineExploration(prompt, "all", writtenLang, knowledge);
-    if (writtenLang === "roman_ur") {
-      return `**Beyond the Horizon:**\n- **Aap ka Sawal:** ${prompt.slice(0, 120)}\n${inlineLinks}`;
+    if (refs.length > 0) {
+      parts.push(formatInlineRefs(refs, writtenLang, 2));
     }
-    return `**Beyond the Horizon:**\n- **Summary:** Here is a concise look at **${extractTopicPhrase(prompt)}**:\n${inlineLinks}`;
+
+    return parts.join("\n\n");
   }
 
   function generateLocalResponse({ prompt, area, writtenLang, length, options, knowledge }) {
     const resolvedArea = detectArea(prompt, area);
+    const intent = knowledge?.intent || "general";
     let markdown = "";
 
-    if (resolvedArea === "education") {
+    if (resolvedArea === "education" || intent === "education") {
       markdown = buildEducation(prompt, writtenLang, options, knowledge, length);
-    } else if (resolvedArea === "health") {
-      markdown = buildHealth(prompt, writtenLang, knowledge, length);
-    } else if (resolvedArea === "psychology") {
-      markdown = buildPsychology(prompt, writtenLang, knowledge, length);
-    } else if (resolvedArea === "politics") {
+    } else if (resolvedArea === "health" || intent === "health") {
+      markdown = buildHealth(prompt, writtenLang, knowledge);
+    } else if (resolvedArea === "psychology" || intent === "psychology") {
+      markdown = buildPsychology(prompt, writtenLang, knowledge);
+    } else if (resolvedArea === "politics" || intent === "politics") {
       markdown = buildPolitics(prompt, writtenLang, options, knowledge);
+    } else if (intent === "bio_history") {
+      markdown = buildBioHistory(prompt, writtenLang, knowledge);
+    } else if (intent === "concept_term") {
+      markdown = buildConceptTerm(prompt, writtenLang, knowledge);
     } else {
-      markdown = buildOmni(prompt, writtenLang, knowledge);
+      markdown = buildCurrentOrGeneral(prompt, writtenLang, knowledge);
     }
 
     return { resolvedArea, markdown };
