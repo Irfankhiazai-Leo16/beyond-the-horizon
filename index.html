@@ -10,7 +10,6 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Ambient Neon Aurora Backdrop -->
   <div class="aurora-bg" aria-hidden="true">
     <div class="aurora-orb orb-1"></div>
     <div class="aurora-orb orb-2"></div>
@@ -18,7 +17,6 @@
   </div>
 
   <div class="minimal-shell">
-    <!-- Minimal Header: Only Beyond the Horizon -->
     <header class="topbar">
       <div class="brand">
         <div class="brand-orb" aria-hidden="true">
@@ -44,21 +42,14 @@
 
       <div class="topbar-actions">
         <button class="icon-btn" id="clearChatBtn" title="New Conversation" aria-label="New Conversation">+</button>
-        <button class="icon-btn" id="openSettingsBtn" title="Preferences & AI Settings" aria-label="Preferences">⚙</button>
+        <button class="icon-btn" id="openSettingsBtn" title="Preferences" aria-label="Preferences">⚙</button>
         <button class="icon-btn" id="themeToggleBtn" title="Toggle Theme" aria-label="Toggle theme">☀️</button>
       </div>
     </header>
 
-    <!-- Scrollbar-Free Chat Stream -->
     <section class="chat-stream" id="chatFeed" aria-live="polite"></section>
 
-    <!-- Clean Typing & Activated Voice Composer -->
     <footer class="composer-dock">
-      <div class="grammar-status-line" id="liveGrammarBar">
-        <span class="status-dot"></span>
-        <span id="liveGrammarText">Type or tap the mic to speak...</span>
-      </div>
-
       <form class="neon-composer" id="composerForm">
         <button type="button" class="mic-pill active-ready" id="micBtn" title="Speak (Sindhi, Balochi, Seraiki, Urdu, English)" aria-label="Voice input">
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2">
@@ -85,7 +76,7 @@
     </footer>
   </div>
 
-  <!-- Preferences Modal (Hidden unless clicked) -->
+  <!-- Preferences Modal -->
   <div class="modal-backdrop hidden" id="settingsModal">
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
       <div class="modal-header">
@@ -105,16 +96,6 @@
         </label>
 
         <label class="field">
-          <span>Education Textbook / Board</span>
-          <input type="text" id="studioTextbook" placeholder="e.g. Sindh / Federal Textbook Board" />
-        </label>
-
-        <label class="field">
-          <span>Politics Party Name</span>
-          <input type="text" id="studioPartyName" placeholder="Your Political Party" />
-        </label>
-
-        <label class="field">
           <span>Gemini API Key (Optional)</span>
           <input type="password" id="geminiKeyInput" placeholder="AIza..." autocomplete="off" />
         </label>
@@ -129,7 +110,7 @@
 
         <label class="checkbox-field">
           <input type="checkbox" id="interactiveModeToggle" checked />
-          <span>Ask quick interactive questions before researching</span>
+          <span>Ask interactive questions before researching</span>
         </label>
 
         <label class="checkbox-field">
@@ -149,10 +130,6 @@
     </div>
   </div>
 
-  <script defer src="src/languages.js"></script>
-  <script defer src="src/knowledge.js"></script>
-  <script defer src="src/domains.js"></script>
-  <script defer src="src/gemini.js"></script>
   <script defer src="src/app.js"></script>
 </body>
 </html>
