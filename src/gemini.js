@@ -1,4 +1,4 @@
-// Optional Live Google Gemini API Connector (English or Roman Urdu written replies)
+// Optional Live Google Gemini API Connector with Inline Interactive Links
 
 (function (H) {
   async function queryGemini({
@@ -16,28 +16,29 @@
       model
     )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-    const webSnippets = (knowledge?.webResults || [])
+    const webLinks = (knowledge?.webResults || [])
       .slice(0, 4)
-      .map((r) => `- ${r.source}: ${r.title} (${r.snippet || ""})`)
+      .map((r) => `- ${r.title} (${r.url}): ${r.snippet || ""}`)
       .join("\n");
 
     const writtenRule =
       writtenLang === "roman_ur"
-        ? "Write your ENTIRE response ONLY in clear Roman Urdu (Latin script). Never use Urdu/Arabic script."
-        : "Write your ENTIRE response ONLY in clear English.";
+        ? "Write your response in clear Roman Urdu (Latin script). Never use Perso-Arabic script and never label it as 'Roman Urdu'."
+        : "Write your response in clear, concise English.";
 
-    const systemInstruction = `You are "Beyond the Horizon", a concise, modern Neon AI agent.
-STRICT WRITTEN SCRIPT RULE: ${writtenRule}
+    const systemInstruction = `You are "Beyond the Horizon".
+${writtenRule}
 Active Area: ${area}.
-Length: ${length === "short" ? "SHORT (3-5 crisp bullet points, under 120 words)" : "Detailed yet structured"}.
+Length: ${length === "short" ? "SHORT (3-5 crisp bullet points)" : "Detailed yet structured"}.
+INLINE LINK RULE: Do NOT list links separately at the bottom. Instead, weave interactive markdown links [descriptive text](https://...) directly inside your answer sentences so the user knows what clicking each link opens (for example: "If you want to explore its history, click [here for its history](https://www.google.com/search?q=...)").
 Domain rules:
 - Education: notes, test prep, or textbook syllabus (${options.textbook || "any board"}).
 - Health: analyze elaborated symptoms/signs, suggest safe next steps, specialist, and disclaimer.
 - Psychology: act as an empathetic psychologist guiding future, current situation, and need of the hour.
-- Politics: Mode=${options.politicsMode || "both"}, Party="${options.partyName || "user's party"}". Cover party collaboration and/or neutral observer benchmark vs ideal public needs.
-Collected web context from multiple sites:
-${webSnippets || "Use Google Search grounding for current facts."}
-Grammar check summary: ${grammarReport.summary}`;
+- Politics: Party="${options.partyName || "user's party"}". Cover party collaboration and neutral observer benchmark vs ideal public needs.
+Reference sources you can weave inline:
+${webLinks || "Use Google Search grounding URLs."}
+Grammar summary: ${grammarReport.summary}`;
 
     const body = {
       system_instruction: { parts: [{ text: systemInstruction }] },
@@ -45,7 +46,7 @@ Grammar check summary: ${grammarReport.summary}`;
       tools: [{ google_search: {} }],
       generationConfig: {
         temperature: 0.45,
-        maxOutputTokens: length === "short" ? 450 : 900
+        maxOutputTokens: length === "short" ? 500 : 950
       }
     };
 
@@ -68,17 +69,7 @@ Grammar check summary: ${grammarReport.summary}`;
         .filter(Boolean)
         .join("\n") || "";
 
-    const groundingChunks = candidate?.groundingMetadata?.groundingChunks || [];
-    const webSources = groundingChunks
-      .filter((c) => c.web?.uri)
-      .slice(0, 4)
-      .map((c) => ({
-        title: c.web.title || "Web Source",
-        url: c.web.uri,
-        source: "Google Grounding"
-      }));
-
-    return { text, webSources };
+    return { text };
   }
 
   H.queryGemini = queryGemini;
