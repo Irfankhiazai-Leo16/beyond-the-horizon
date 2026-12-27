@@ -1,23 +1,32 @@
-// Beyond the Horizon — Clean Minimal Interactive Controller
+// Beyond the Horizon — Pure Minimal Frontend UI
+// All grammar analysis, clarifying questions, live web research, and synthesis execute on the backend (/api/clarify, /api/ask).
 
-(function (H) {
+(function () {
+  const VOICE_SPEECH_MAP = {
+    en: { speech: "en-US", tts: "en-US" },
+    ur: { speech: "ur-PK", tts: "ur-PK" },
+    sd: { speech: "sd-PK", fallback: "ur-PK", tts: "sd-PK" },
+    bal: { speech: "ur-PK", tts: "ur-PK" },
+    skr: { speech: "ur-PK", tts: "ur-PK" }
+  };
+
+  // Minimal Romanizer only for Web Speech mic output if browser returns Perso-Arabic script
+  const ARABIC_CHAR_MAP = {
+    "ا":"a","آ":"aa","ب":"b","ٻ":"bb","پ":"p","ت":"t","ٹ":"t","ث":"s","ج":"j","ڄ":"jj",
+    "چ":"ch","ح":"h","خ":"kh","د":"d","ڈ":"d","ذ":"z","ر":"r","ڑ":"r","ز":"z","س":"s",
+    "ش":"sh","ص":"s","ض":"z","ط":"t","ظ":"z","ع":"a","غ":"gh","ف":"f","ق":"q","ک":"k",
+    "ڪ":"k","گ":"g","ڳ":"gg","ل":"l","م":"m","ن":"n","ں":"n","و":"o","ہ":"h","ھ":"h",
+    "ی":"i","ي":"i","ے":"e","؟":"?","۔":"."
+  };
+
   const state = {
-    area: "all",
-    writtenLang: "auto",
     voiceLang: localStorage.getItem("bth_voice_lang") || "en",
     length: localStorage.getItem("bth_length") || "short",
     interactiveMode: localStorage.getItem("bth_interactive") !== "false",
     grammarEnabled: localStorage.getItem("bth_grammar") !== "false",
     theme: localStorage.getItem("bth_theme") || "dark",
     apiKey: localStorage.getItem("bth_gemini_key") || "",
-    model: "gemini-2.5-flash",
     autoSpeak: localStorage.getItem("bth_auto_speak") === "true",
-    options: {
-      textbook: localStorage.getItem("bth_textbook") || "Sindh / Federal Textbook Board",
-      eduMode: "auto",
-      partyName: localStorage.getItem("bth_party") || "Progressive Citizens Party",
-      politicsMode: "both"
-    },
     isListening: false,
     recognition: null
   };
@@ -25,12 +34,9 @@
   const el = {
     themeToggleBtn: document.getElementById("themeToggleBtn"),
     chatFeed: document.getElementById("chatFeed"),
-    liveGrammarBar: document.getElementById("liveGrammarBar"),
-    liveGrammarText: document.getElementById("liveGrammarText"),
     composerForm: document.getElementById("composerForm"),
     promptInput: document.getElementById("promptInput"),
     micBtn: document.getElementById("micBtn"),
-    sendBtn: document.getElementById("sendBtn"),
     clearChatBtn: document.getElementById("clearChatBtn"),
     openSettingsBtn: document.getElementById("openSettingsBtn"),
     settingsModal: document.getElementById("settingsModal"),
@@ -38,14 +44,21 @@
     saveSettingsBtn: document.getElementById("saveSettingsBtn"),
     resetSettingsBtn: document.getElementById("resetSettingsBtn"),
     voiceLangSelect: document.getElementById("voiceLangSelect"),
-    studioTextbook: document.getElementById("studioTextbook"),
-    studioPartyName: document.getElementById("studioPartyName"),
     geminiKeyInput: document.getElementById("geminiKeyInput"),
     lengthSelect: document.getElementById("lengthSelect"),
     interactiveModeToggle: document.getElementById("interactiveModeToggle"),
     grammarCheckToggle: document.getElementById("grammarCheckToggle"),
     autoSpeakToggle: document.getElementById("autoSpeakToggle")
   };
+
+  function toRomanIfNeeded(text) {
+    if (!/[\u0600-\u06FF]/.test(text || "")) return text;
+    let out = "";
+    for (const ch of text) {
+      out += ARABIC_CHAR_MAP[ch] !== undefined ? ARABIC_CHAR_MAP[ch] : ch;
+    }
+    return out.replace(/\s+/g, " ").trim();
+  }
 
   function escapeHtml(str) {
     return String(str)
@@ -132,29 +145,10 @@
       <div class="hero-welcome">
         <h2 class="hero-title">Beyond the Horizon</h2>
         <p class="hero-sub">
-          Ask anything by typing or speaking. I'll ask quick clarifying questions when helpful, research across multiple sources, and answer with grammar feedback.
+          Type or speak to begin.
         </p>
       </div>
     `;
-  }
-
-  function updateLiveGrammar() {
-    const val = el.promptInput.value;
-    if (!state.grammarEnabled || !val.trim()) {
-      el.liveGrammarBar.classList.remove("has-issue");
-      el.liveGrammarText.textContent = "Type or tap the mic to speak...";
-      return;
-    }
-
-    const report = H.analyzeGrammar(val, state.writtenLang);
-    if (report.isClean) {
-      el.liveGrammarBar.classList.remove("has-issue");
-      el.liveGrammarText.textContent = "Grammar looks clean.";
-    } else {
-      el.liveGrammarBar.classList.add("has-issue");
-      const first = report.issues[0];
-      el.liveGrammarText.textContent = `${first.type}: "${first.original}" -> "${first.suggestion}"`;
-    }
   }
 
   function removeHeroIfPresent() {
@@ -171,7 +165,7 @@
     el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
   }
 
-  function speakText(text, voiceLangCode) {
+  function speakText(text) {
     if (!("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
     const clean = text
@@ -180,18 +174,18 @@
       .replace(/\s+/g, " ")
       .trim();
     const utter = new SpeechSynthesisUtterance(clean);
-    utter.lang = H.VOICE_LANGUAGES[voiceLangCode]?.ttsLang || "en-US";
-    utter.rate = 1.0;
+    utter.lang = VOICE_SPEECH_MAP[state.voiceLang]?.tts || "en-US";
     window.speechSynthesis.speak(utter);
   }
 
-  function buildGrammarHtml(grammarReport) {
-    if (!state.grammarEnabled || !grammarReport) return "";
-    const cleanCls = grammarReport.isClean ? "clean" : "";
-    const body = grammarReport.isClean
-      ? `<div>Your prompt grammar is clear and well-structured.</div>`
+  function buildGrammarHtml(grammar) {
+    if (!state.grammarEnabled || !grammar) return "";
+    const issues = grammar.issues || [];
+    const cleanCls = grammar.isClean ? "clean" : "";
+    const body = grammar.isClean
+      ? `<div>Your prompt grammar is clear.</div>`
       : `<ul class="grammar-list">
-          ${grammarReport.issues
+          ${issues
             .map(
               (i) =>
                 `<li><strong>${escapeHtml(i.type)}:</strong> "${escapeHtml(
@@ -202,28 +196,25 @@
             )
             .join("")}
         </ul>
-        <div class="grammar-corrected">Suggested prompt: ${escapeHtml(grammarReport.correctedText)}</div>`;
+        <div class="grammar-corrected">Suggested prompt: ${escapeHtml(grammar.correctedText)}</div>`;
 
     return `
       <div class="grammar-box ${cleanCls}">
         <div class="grammar-head">
           <span>Grammar Identification</span>
-          <span>${grammarReport.isClean ? "Clean" : `${grammarReport.issues.length} note(s)`}</span>
+          <span>${grammar.isClean ? "Clean" : `${issues.length} note(s)`}</span>
         </div>
         ${body}
       </div>
     `;
   }
 
-  function appendAgentBubble({ areaId, markdown, grammarReport, includeGrammar = true }) {
-    const areaInfo = H.AREAS[areaId] || H.AREAS.all;
+  function appendAgentBubble({ answer, domainLabel, grammar, includeGrammar }) {
     const msg = document.createElement("div");
     msg.className = "msg agent";
-
-    const titleLabel =
-      areaInfo.title === "General"
-        ? "Beyond the Horizon"
-        : `Beyond the Horizon · ${escapeHtml(areaInfo.title)}`;
+    const titleLabel = domainLabel
+      ? `Beyond the Horizon · ${escapeHtml(domainLabel)}`
+      : "Beyond the Horizon";
 
     msg.innerHTML = `
       <div class="bubble">
@@ -231,117 +222,75 @@
           <span class="agent-name-tag">${titleLabel}</span>
           <button type="button" class="speak-btn" title="Listen">🔊 Listen</button>
         </div>
-
         <div class="response-body">
-          ${renderMarkdown(markdown)}
+          ${renderMarkdown(answer)}
         </div>
-
-        ${includeGrammar ? buildGrammarHtml(grammarReport) : ""}
+        ${includeGrammar ? buildGrammarHtml(grammar) : ""}
       </div>
     `;
 
-    msg.querySelector(".speak-btn").addEventListener("click", () => {
-      speakText(markdown, state.voiceLang);
-    });
-
+    msg.querySelector(".speak-btn").addEventListener("click", () => speakText(answer));
     el.chatFeed.appendChild(msg);
     el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
 
-    if (state.autoSpeak) {
-      speakText(markdown, state.voiceLang);
-    }
+    if (state.autoSpeak) speakText(answer);
   }
 
-  async function executeDeepResearch({ prompt, writtenLang, grammarReport, details, includeGrammar }) {
-    const resolvedArea = H.detectArea(`${prompt} ${details || ""}`, state.area);
-    const searchInput = prompt;
+  async function callBackend(path, payload) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error(`Backend HTTP ${res.status}`);
+    return res.json();
+  }
 
+  async function askBackendAndRender({ prompt, details, includeGrammar }) {
     const loading = document.createElement("div");
     loading.className = "msg agent";
-    loading.innerHTML = `<div class="bubble"><span class="muted">Researching across sources for "${escapeHtml(
-      prompt.slice(0, 60)
-    )}"...</span></div>`;
+    loading.innerHTML = `<div class="bubble"><span class="muted">Researching live sources...</span></div>`;
     el.chatFeed.appendChild(loading);
     el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
 
     try {
-      const knowledge = await H.fetchCurrentKnowledge(searchInput, resolvedArea);
-      let markdown = "";
-
-      if (state.apiKey) {
-        try {
-          const gemRes = await H.queryGemini({
-            apiKey: state.apiKey,
-            model: state.model,
-            prompt,
-            area: resolvedArea,
-            writtenLang,
-            length: state.length,
-            options: state.options,
-            grammarReport,
-            knowledge,
-            details
-          });
-          if (gemRes.text) markdown = gemRes.text;
-        } catch {
-          const local = H.generateLocalResponse({
-            prompt,
-            area: resolvedArea,
-            writtenLang,
-            length: state.length,
-            options: state.options,
-            knowledge,
-            details
-          });
-          markdown = local.markdown;
-        }
-      }
-
-      if (!markdown) {
-        const local = H.generateLocalResponse({
-          prompt,
-          area: resolvedArea,
-          writtenLang,
-          length: state.length,
-          options: state.options,
-          knowledge,
-          details
-        });
-        markdown = local.markdown;
-      }
-
+      const data = await callBackend("/api/ask", {
+        prompt,
+        details,
+        length: state.length,
+        apiKey: state.apiKey
+      });
       loading.remove();
       appendAgentBubble({
-        areaId: resolvedArea,
-        markdown,
-        grammarReport,
+        answer: data.answer,
+        domainLabel: data.domainLabel,
+        grammar: data.grammar,
         includeGrammar
       });
     } catch (err) {
       loading.remove();
       appendAgentBubble({
-        areaId: resolvedArea,
-        markdown: `Unable to complete research right now: ${err.message}`,
-        grammarReport,
-        includeGrammar
+        answer: `Backend error: ${err.message}. Please run Launch Beyond the Horizon.bat.`,
+        domainLabel: "",
+        grammar: null,
+        includeGrammar: false
       });
     }
   }
 
-  function appendInteractiveClarification({ prompt, writtenLang, grammarReport }) {
-    const iq = H.generateClarifyingQuestions(prompt, writtenLang);
+  function renderClarificationBubble(prompt, clarifyResp) {
+    const iq = clarifyResp.clarify;
     const selectedMap = {};
-
     const card = document.createElement("div");
     card.className = "msg agent";
 
-    const questionsHtml = iq.questions
+    const questionsHtml = (iq.questions || [])
       .map(
         (q) => `
         <div class="iq-block" data-qid="${escapeHtml(q.id)}">
           <div class="iq-label">${escapeHtml(q.prompt)}</div>
           <div class="iq-options">
-            ${q.options
+            ${(q.options || [])
               .map(
                 (opt) =>
                   `<button type="button" class="iq-pill" data-qid="${escapeHtml(q.id)}" data-val="${escapeHtml(
@@ -355,8 +304,6 @@
       )
       .join("");
 
-    const isRoman = writtenLang === "roman_ur";
-
     card.innerHTML = `
       <div class="bubble">
         <div class="agent-header">
@@ -366,18 +313,14 @@
         <div class="interactive-card">
           <div class="interactive-intro">${formatInline(escapeHtml(iq.intro))}</div>
           ${questionsHtml}
-          <input type="text" class="iq-custom-input" placeholder="${escapeHtml(iq.customPlaceholder)}" />
+          <input type="text" class="iq-custom-input" placeholder="${escapeHtml(iq.customPlaceholder || "")}" />
           <div class="iq-actions">
-            <button type="button" class="btn-neon iq-submit-btn">${
-              isRoman ? "Research & Answer" : "Research & Answer"
-            }</button>
-            <button type="button" class="btn-glass iq-skip-btn">${
-              isRoman ? "Seedha Jawab Dein" : "Answer Directly"
-            }</button>
+            <button type="button" class="btn-neon iq-submit-btn">Research &amp; Answer</button>
+            <button type="button" class="btn-glass iq-skip-btn">Answer Directly</button>
           </div>
         </div>
 
-        ${buildGrammarHtml(grammarReport)}
+        ${buildGrammarHtml(clarifyResp.grammar)}
       </div>
     `;
 
@@ -386,44 +329,34 @@
         const qid = btn.getAttribute("data-qid");
         const val = btn.getAttribute("data-val");
         const wasSelected = btn.classList.contains("selected");
-
         card.querySelectorAll(`.iq-pill[data-qid="${qid}"]`).forEach((b) => b.classList.remove("selected"));
-        if (wasSelected) {
-          delete selectedMap[qid];
-        } else {
+        if (wasSelected) delete selectedMap[qid];
+        else {
           btn.classList.add("selected");
           selectedMap[qid] = val;
         }
       });
     });
 
-    const finalizeAndResearch = (skipDetails) => {
+    const finalize = (skip) => {
       const customText = card.querySelector(".iq-custom-input").value.trim();
       const chosen = Object.values(selectedMap);
       if (customText) chosen.push(customText);
-      const details = skipDetails ? "" : chosen.join(", ");
+      const details = skip ? "" : chosen.join(", ");
 
-      // Replace interactive form inside this bubble with a compact summary tag
-      const container = card.querySelector(".interactive-card");
-      container.innerHTML = `<div class="iq-summary-tag">${
+      card.querySelector(".interactive-card").innerHTML = `<div class="iq-summary-tag">${
         details ? `Focus selected: ${escapeHtml(details)}` : "Researching directly..."
       }</div>`;
 
-      executeDeepResearch({
-        prompt,
-        writtenLang,
-        grammarReport,
-        details,
-        includeGrammar: false
-      });
+      askBackendAndRender({ prompt, details, includeGrammar: false });
     };
 
-    card.querySelector(".iq-submit-btn").addEventListener("click", () => finalizeAndResearch(false));
-    card.querySelector(".iq-skip-btn").addEventListener("click", () => finalizeAndResearch(true));
+    card.querySelector(".iq-submit-btn").addEventListener("click", () => finalize(false));
+    card.querySelector(".iq-skip-btn").addEventListener("click", () => finalize(true));
     card.querySelector(".iq-custom-input").addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") {
         ev.preventDefault();
-        finalizeAndResearch(false);
+        finalize(false);
       }
     });
 
@@ -436,30 +369,33 @@
     const rawInput = el.promptInput.value.trim();
     if (!rawInput) return;
 
-    const grammarReport = H.analyzeGrammar(rawInput, state.writtenLang);
-    const normalizedPrompt = grammarReport.hadArabicScript ? grammarReport.correctedText : rawInput;
-    const writtenLang = grammarReport.writtenLang;
-
+    const cleanPrompt = toRomanIfNeeded(rawInput);
     el.promptInput.value = "";
     el.promptInput.style.height = "auto";
-    updateLiveGrammar();
-
-    appendUserBubble(normalizedPrompt);
+    appendUserBubble(cleanPrompt);
 
     if (state.interactiveMode) {
-      appendInteractiveClarification({
-        prompt: normalizedPrompt,
-        writtenLang,
-        grammarReport
-      });
+      const loading = document.createElement("div");
+      loading.className = "msg agent";
+      loading.innerHTML = `<div class="bubble"><span class="muted">Analyzing your request...</span></div>`;
+      el.chatFeed.appendChild(loading);
+      el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
+
+      try {
+        const clarifyResp = await callBackend("/api/clarify", { prompt: cleanPrompt });
+        loading.remove();
+        renderClarificationBubble(cleanPrompt, clarifyResp);
+      } catch (err) {
+        loading.remove();
+        appendAgentBubble({
+          answer: `Backend unreachable: ${err.message}. Start Beyond the Horizon via Launch Beyond the Horizon.bat.`,
+          domainLabel: "",
+          grammar: null,
+          includeGrammar: false
+        });
+      }
     } else {
-      await executeDeepResearch({
-        prompt: normalizedPrompt,
-        writtenLang,
-        grammarReport,
-        details: "",
-        includeGrammar: true
-      });
+      await askBackendAndRender({ prompt: cleanPrompt, details: "", includeGrammar: true });
     }
   }
 
@@ -475,7 +411,7 @@
       return;
     }
 
-    const voiceCfg = H.VOICE_LANGUAGES[state.voiceLang] || H.VOICE_LANGUAGES.en;
+    const cfg = VOICE_SPEECH_MAP[state.voiceLang] || VOICE_SPEECH_MAP.en;
 
     const startRec = (speechCode, allowFallback) => {
       const rec = new SpeechRecognition();
@@ -487,7 +423,6 @@
         state.isListening = true;
         state.recognition = rec;
         el.micBtn.classList.add("listening");
-        el.liveGrammarText.textContent = "Listening... speak now.";
       };
 
       rec.onresult = (event) => {
@@ -495,18 +430,16 @@
         for (let i = 0; i < event.results.length; i++) {
           transcript += event.results[i][0].transcript;
         }
-        el.promptInput.value = H.transliterateToRoman(transcript);
-        updateLiveGrammar();
+        el.promptInput.value = toRomanIfNeeded(transcript);
       };
 
       rec.onerror = (event) => {
-        if (allowFallback && voiceCfg.fallbackSpeechLang && event.error === "language-not-supported") {
-          startRec(voiceCfg.fallbackSpeechLang, false);
+        if (allowFallback && cfg.fallback && event.error === "language-not-supported") {
+          startRec(cfg.fallback, false);
           return;
         }
         state.isListening = false;
         el.micBtn.classList.remove("listening");
-        el.liveGrammarText.textContent = `Mic status: ${event.error}.`;
       };
 
       rec.onend = () => {
@@ -517,7 +450,7 @@
       rec.start();
     };
 
-    startRec(voiceCfg.speechLang, true);
+    startRec(cfg.speech, true);
   }
 
   function applyTheme(theme) {
@@ -538,7 +471,6 @@
     el.promptInput.addEventListener("input", () => {
       el.promptInput.style.height = "auto";
       el.promptInput.style.height = `${Math.min(el.promptInput.scrollHeight, 140)}px`;
-      updateLiveGrammar();
     });
 
     el.promptInput.addEventListener("keydown", (e) => {
@@ -554,8 +486,6 @@
 
     el.openSettingsBtn.addEventListener("click", () => {
       el.voiceLangSelect.value = state.voiceLang;
-      el.studioTextbook.value = state.options.textbook;
-      el.studioPartyName.value = state.options.partyName;
       el.geminiKeyInput.value = state.apiKey;
       el.lengthSelect.value = state.length;
       el.interactiveModeToggle.checked = state.interactiveMode;
@@ -568,8 +498,6 @@
 
     el.saveSettingsBtn.addEventListener("click", () => {
       state.voiceLang = el.voiceLangSelect.value;
-      state.options.textbook = el.studioTextbook.value.trim() || "Sindh / Federal Textbook Board";
-      state.options.partyName = el.studioPartyName.value.trim() || "Progressive Citizens Party";
       state.apiKey = el.geminiKeyInput.value.trim();
       state.length = el.lengthSelect.value;
       state.interactiveMode = el.interactiveModeToggle.checked;
@@ -577,15 +505,12 @@
       state.autoSpeak = el.autoSpeakToggle.checked;
 
       localStorage.setItem("bth_voice_lang", state.voiceLang);
-      localStorage.setItem("bth_textbook", state.options.textbook);
-      localStorage.setItem("bth_party", state.options.partyName);
       localStorage.setItem("bth_gemini_key", state.apiKey);
       localStorage.setItem("bth_length", state.length);
       localStorage.setItem("bth_interactive", String(state.interactiveMode));
       localStorage.setItem("bth_grammar", String(state.grammarEnabled));
       localStorage.setItem("bth_auto_speak", String(state.autoSpeak));
 
-      updateLiveGrammar();
       el.settingsModal.classList.add("hidden");
     });
 
@@ -597,4 +522,4 @@
   }
 
   document.addEventListener("DOMContentLoaded", init);
-})((window.Horizon = window.Horizon || {}));
+})();
