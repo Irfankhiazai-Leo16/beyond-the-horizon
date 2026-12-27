@@ -112,6 +112,9 @@
         if (inUl) { html += "</ul>"; inUl = false; }
         if (!inOl) { html += "<ol>"; inOl = true; }
         html += `<li>${formatInline(escapeHtml(line.replace(/^\d+\.\s+/, "")))}</li>`;
+      } else if (/^###\s+/.test(line)) {
+        flushLists();
+        html += `<h4 class="section-subhead">${formatInline(escapeHtml(line.replace(/^###\s+/, "")))}</h4>`;
       } else {
         flushLists();
         html += `<p>${formatInline(escapeHtml(line))}</p>`;
@@ -222,10 +225,15 @@
       `;
     }
 
+    const titleLabel =
+      areaInfo.title === "General"
+        ? "Beyond the Horizon"
+        : `Beyond the Horizon · ${escapeHtml(areaInfo.title)}`;
+
     msg.innerHTML = `
       <div class="bubble">
         <div class="agent-header">
-          <span class="agent-name-tag">Beyond the Horizon · ${escapeHtml(areaInfo.title)}</span>
+          <span class="agent-name-tag">${titleLabel}</span>
           <button type="button" class="speak-btn" title="Listen">🔊 Listen</button>
         </div>
 
