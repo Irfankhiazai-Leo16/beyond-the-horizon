@@ -96,7 +96,7 @@ function Invoke-WebResearch([string]$query, [string]$area) {
   # 1. Wikipedia (Rich factual extract for exact dates, definitions, history)
   try {
     $wikiSearchUrl = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encodedSubject&srlimit=3&format=json"
-    $wikiResp = Invoke-RestMethod -Uri $wikiSearchUrl -Headers $headers -TimeoutSec 4
+    $wikiResp = Invoke-RestMethod -Uri $wikiSearchUrl -Headers $headers -TimeoutSec 2
     $hits = $wikiResp.query.search
     if ($hits -and $hits.Count -gt 0) {
       $wikiTitle = $hits[0].title
@@ -105,7 +105,7 @@ function Invoke-WebResearch([string]$query, [string]$area) {
 
       $extractUrl = "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles=$([System.Uri]::EscapeDataString($wikiTitle))&format=json"
       try {
-        $extResp = Invoke-RestMethod -Uri $extractUrl -Headers $headers -TimeoutSec 4
+        $extResp = Invoke-RestMethod -Uri $extractUrl -Headers $headers -TimeoutSec 2
         $pages = $extResp.query.pages
         foreach ($prop in $pages.PSObject.Properties) {
           if ($prop.Value.extract) {
@@ -130,7 +130,7 @@ function Invoke-WebResearch([string]$query, [string]$area) {
   if ($intent -eq "concept_term" -and ($subject.Split(' ').Count -le 2)) {
     try {
       $dictWord = [System.Uri]::EscapeDataString($subject.ToLowerInvariant())
-      $dictResp = Invoke-RestMethod -Uri "https://api.dictionaryapi.dev/api/v2/entries/en/$dictWord" -Headers $headers -TimeoutSec 3
+      $dictResp = Invoke-RestMethod -Uri "https://api.dictionaryapi.dev/api/v2/entries/en/$dictWord" -Headers $headers -TimeoutSec 2
       if ($dictResp -and $dictResp.Count -gt 0) {
         $entry = $dictResp[0]
         if ($entry.phonetic) { $pronunciation = [string]$entry.phonetic }
@@ -145,7 +145,7 @@ function Invoke-WebResearch([string]$query, [string]$area) {
   # 3. DuckDuckGo Search for exact user question (collects diverse authoritative sites)
   try {
     $ddgUrl = "https://html.duckduckgo.com/html/?q=$encodedRaw"
-    $ddgHtml = (Invoke-WebRequest -Uri $ddgUrl -Headers $headers -TimeoutSec 5 -UseBasicParsing).Content
+    $ddgHtml = (Invoke-WebRequest -Uri $ddgUrl -Headers $headers -TimeoutSec 3 -UseBasicParsing).Content
     $linkMatches = [regex]::Matches($ddgHtml, '<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
     $snipMatches = [regex]::Matches($ddgHtml, '<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
 
@@ -171,37 +171,19 @@ function Invoke-WebResearch([string]$query, [string]$area) {
           snippet = $snippet
           source  = $hostName
         })
+        if ($intent -eq "bio_history" -and $perspectives.Count -lt 2 -and $snippet.Length -gt 25) {
+          $perspectives.Add([PSCustomObject]@{ title = $title; url = $finalUrl; snippet = $snippet; source = $hostName })
+        }
       }
       if ($webResults.Count -ge 3) { break }
     }
   } catch {}
 
-  # 4. For bio_history queries, also search historian/author perspectives
-  if ($intent -eq "bio_history" -and -not [string]::IsNullOrWhiteSpace($subject)) {
-    try {
-      $histQuery = [System.Uri]::EscapeDataString("$subject historians authors perspective")
-      $ddgHist = (Invoke-WebRequest -Uri "https://html.duckduckgo.com/html/?q=$histQuery" -Headers $headers -TimeoutSec 4 -UseBasicParsing).Content
-      $hLinks = [regex]::Matches($ddgHist, '<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
-      $hSnips = [regex]::Matches($ddgHist, '<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
-      $limit = [Math]::Min(2, $hLinks.Count)
-      for ($j = 0; $j -lt $limit; $j++) {
-        $href = $hLinks[$j].Groups[1].Value
-        if ($href -match "uddg=([^&]+)") { $href = [System.Uri]::UnescapeDataString($Matches[1]) }
-        $t = Strip-Html $hLinks[$j].Groups[2].Value
-        $s = if ($j -lt $hSnips.Count) { Strip-Html $hSnips[$j].Groups[1].Value } else { "" }
-        if ($href -match "^https?://" -and $s.Length -gt 25) {
-          $hName = ([System.Uri]$href).Host -replace "^www\.", ""
-          $perspectives.Add([PSCustomObject]@{ title = $t; url = $href; snippet = $s; source = $hName })
-        }
-      }
-    } catch {}
-  }
-
-  # 5. Google News ONLY when intent is current_news or politics
+  # 4. Google News ONLY when intent is current_news or politics
   if ($intent -eq "current_news" -or $intent -eq "politics") {
     try {
       $gNewsUrl = "https://news.google.com/rss/search?q=$encodedSubject&hl=en-PK&gl=PK&ceid=PK:en"
-      $rssRaw = (Invoke-WebRequest -Uri $gNewsUrl -Headers $headers -TimeoutSec 4 -UseBasicParsing).Content
+      $rssRaw = (Invoke-WebRequest -Uri $gNewsUrl -Headers $headers -TimeoutSec 2 -UseBasicParsing).Content
       [xml]$rssXml = $rssRaw
       $items = $rssXml.rss.channel.item | Select-Object -First 2
       foreach ($item in $items) {
