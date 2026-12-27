@@ -1,4 +1,4 @@
-// Optional Live Google Gemini API Connector with Inline Interactive Links
+// Optional Live Google Gemini API Connector — Natural, Intent-Aware Answers
 
 (function (H) {
   async function queryGemini({
@@ -17,35 +17,34 @@
     )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     const webLinks = (knowledge?.webResults || [])
-      .slice(0, 4)
+      .slice(0, 3)
       .map((r) => `- ${r.title} (${r.url}): ${r.snippet || ""}`)
       .join("\n");
 
     const writtenRule =
       writtenLang === "roman_ur"
-        ? "Write your response in clear Roman Urdu (Latin script). Never use Perso-Arabic script and never label it as 'Roman Urdu'."
-        : "Write your response in clear, concise English.";
+        ? "Write strictly in natural Roman Urdu (Latin script). Never use Perso-Arabic script and never mention 'Roman Urdu'."
+        : "Write in clear, natural English.";
 
-    const systemInstruction = `You are "Beyond the Horizon".
+    const systemInstruction = `You are Beyond the Horizon, an intelligent AI assistant.
 ${writtenRule}
-Active Area: ${area}.
-Length: ${length === "short" ? "SHORT (3-5 crisp bullet points)" : "Detailed yet structured"}.
-INLINE LINK RULE: Do NOT list links separately at the bottom. Instead, weave interactive markdown links [descriptive text](https://...) directly inside your answer sentences so the user knows what clicking each link opens (for example: "If you want to explore its history, click [here for its history](https://www.google.com/search?q=...)").
-Domain rules:
-- Education: notes, test prep, or textbook syllabus (${options.textbook || "any board"}).
-- Health: analyze elaborated symptoms/signs, suggest safe next steps, specialist, and disclaimer.
-- Psychology: act as an empathetic psychologist guiding future, current situation, and need of the hour.
-- Politics: Party="${options.partyName || "user's party"}". Cover party collaboration and neutral observer benchmark vs ideal public needs.
-Reference sources you can weave inline:
+RESPONSE STYLE RULES (VERY IMPORTANT):
+1. Do NOT start with boilerplate headings like "Summary:", "Overview:", or "Beyond the Horizon:". Start directly by answering the user's exact question in 2-4 crisp lines (or up to 8-10 concise lines if the topic genuinely requires depth).
+2. Understand the user's exact intent and point of view, and ONLY include sections that make sense for THAT question:
+   - If the user asks about a concept, place, or specific terminology (e.g., "What is Pakistan?" or "What is phonology?"), you may include **Pronunciation & Key Terms** (how key words are pronounced) and **Background & History**.
+   - If the user asks a biographical/historical event question (e.g., "When was Quaid-e-Azam born?"), do NOT include pronunciation/phonology; instead give the exact answer directly, followed by **Historical Context** and **Perspectives of Historians & Authors**.
+   - For Education (notes, test prep, textbook syllabus: ${options.textbook || "any"}), Health (symptoms & guidance + brief medical disclaimer), Psychology (future & need of the hour), or Politics (Party="${options.partyName || "user's party"}" collaborator + neutral observer table), answer directly and naturally.
+3. REFERENCES RULE: Include only 1-3 genuinely relevant clickable markdown links [source name](https://...) woven naturally into your answer. NEVER append generic "check Google News" links unless the user specifically asked for current news.
+Collected web references for this query:
 ${webLinks || "Use Google Search grounding URLs."}
-Grammar summary: ${grammarReport.summary}`;
+Length preference: ${length === "short" ? "concise" : "detailed"}.`;
 
     const body = {
       system_instruction: { parts: [{ text: systemInstruction }] },
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       tools: [{ google_search: {} }],
       generationConfig: {
-        temperature: 0.45,
+        temperature: 0.4,
         maxOutputTokens: length === "short" ? 500 : 950
       }
     };
