@@ -10,7 +10,8 @@
     length,
     options,
     grammarReport,
-    knowledge
+    knowledge,
+    details
   }) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
@@ -37,6 +38,7 @@ RESPONSE STYLE RULES (VERY IMPORTANT):
 3. REFERENCES RULE: Include only 1-3 genuinely relevant clickable markdown links [source name](https://...) woven naturally into your answer. NEVER append generic "check Google News" links unless the user specifically asked for current news.
 Collected web references for this query:
 ${webLinks || "Use Google Search grounding URLs."}
+User clarified details / focus: ${details || "None provided (answer directly)."}
 Length preference: ${length === "short" ? "concise" : "detailed"}.`;
 
     const body = {
