@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Beyond the Horizon — AI Agent Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Ambient Neon Aurora Backdrop -->
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="aurora-orb orb-1"></div>
+    <div class="aurora-orb orb-2"></div>
+    <div class="aurora-orb orb-3"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Collapsible Glass Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-orb" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <circle cx="20" cy="20" r="17" stroke="url(#neonGrad)" stroke-width="2" />
+            <path d="M6 25 Q20 11 34 25" stroke="url(#neonGrad)" stroke-width="2.2" stroke-linecap="round" />
+            <circle cx="20" cy="14" r="3.8" fill="url(#sunGrad)" />
+            <defs>
+              <linearGradient id="neonGrad" x1="0" y1="0" x2="40" y2="40">
+                <stop offset="0%" stop-color="#38bdf8" />
+                <stop offset="50%" stop-color="#818cf8" />
+                <stop offset="100%" stop-color="#2dd4bf" />
+              </linearGradient>
+              <linearGradient id="sunGrad" x1="16" y1="10" x2="24" y2="18">
+                <stop offset="0%" stop-color="#fde047" />
+                <stop offset="100%" stop-color="#f59e0b" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>Beyond the Horizon</h1>
+          <span class="brand-badge">NEON AGENT</span>
+        </div>
+        <button class="icon-btn mobile-close" id="closeSidebarBtn" title="Close sidebar" aria-label="Close sidebar">&times;</button>
+      </div>
+
+      <div class="sidebar-block">
+        <div class="block-label">Areas Covered</div>
+        <nav class="area-nav" id="areaNav">
+          <button class="area-item active" data-area="all">
+            <span class="area-glyph">✦</span>
+            <div class="area-meta">
+              <strong>Horizon Omni</strong>
+              <span>Auto-route + Multi-Web Search</span>
+            </div>
+          </button>
+          <button class="area-item" data-area="education">
+            <span class="area-glyph">📚</span>
+            <div class="area-meta">
+              <strong>Education</strong>
+              <span>Notes, Test Prep &amp; Textbook Syllabus</span>
+            </div>
+          </button>
+          <button class="area-item" data-area="health">
+            <span class="area-glyph">🩺</span>
+            <div class="area-meta">
+              <strong>Health</strong>
+              <span>Symptom Signs &amp; Medical Guidance</span>
+            </div>
+          </button>
+          <button class="area-item" data-area="psychology">
+            <span class="area-glyph">🧠</span>
+            <div class="area-meta">
+              <strong>Psychology</strong>
+              <span>Future &amp; Need of the Hour</span>
+            </div>
+          </button>
+          <button class="area-item" data-area="politics">
+            <span class="area-glyph">🏛️</span>
+            <div class="area-meta">
+              <strong>Politics</strong>
+              <span>Party Collaborator &amp; Neutral Observer</span>
+            </div>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-block">
+        <div class="block-label">Area Studio</div>
+        <div class="studio-card" id="areaStudioBody"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="lang-policy-card">
+          <div class="policy-row"><span>🎙️ Speak:</span><strong>EN · UR · SD · BAL · SKR</strong></div>
+          <div class="policy-row"><span>✍️ Write:</span><strong>English / Roman Urdu</strong></div>
+        </div>
+        <div class="footer-btns">
+          <button class="btn-glass" id="clearChatBtn">+ New Chat</button>
+          <button class="btn-glass" id="openSettingsBtn">⚙ Settings</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Agent Stage -->
+    <main class="stage">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-menu" id="openSidebarBtn" title="Open menu" aria-label="Open menu">&#9776;</button>
+          <div class="mode-pill" id="activeAreaPill">
+            <span class="pulse-dot"></span>
+            <span id="activeAreaIcon">✦</span>
+            <span id="activeAreaTitle">Horizon Omni</span>
+          </div>
+          <span class="engine-pill" id="engineBadge">Multi-Web + Google Links</span>
+        </div>
+
+        <div class="topbar-right">
+          <label class="pill-select" title="Written language for typing & responses (English or Roman Urdu only)">
+            <span>Write</span>
+            <select id="writtenLangSelect">
+              <option value="auto" selected>Auto (EN / Roman UR)</option>
+              <option value="en">English</option>
+              <option value="roman_ur">Roman Urdu</option>
+            </select>
+          </label>
+
+          <label class="pill-select" title="Voice input & spoken language (Sindhi, Balochi, Seraiki, Urdu, English)">
+            <span>Voice</span>
+            <select id="voiceLangSelect">
+              <option value="en">English (Speak)</option>
+              <option value="ur">Urdu (Speak)</option>
+              <option value="sd">Sindhi (Speak)</option>
+              <option value="bal">Balochi (Speak)</option>
+              <option value="skr">Seraiki (Speak)</option>
+            </select>
+          </label>
+
+          <label class="pill-select" title="Response length">
+            <span>Reply</span>
+            <select id="lengthSelect">
+              <option value="short" selected>Short</option>
+              <option value="detailed">Detailed</option>
+            </select>
+          </label>
+
+          <label class="grammar-pill" title="Show Grammar Identification on prompts">
+            <input type="checkbox" id="grammarCheckToggle" checked />
+            <span>Grammar ID</span>
+          </label>
+
+          <button class="icon-btn" id="themeToggleBtn" title="Toggle Neon Dark / Clean Light" aria-label="Toggle theme">☀️</button>
+        </div>
+      </header>
+
+      <!-- Live Chat & Research Stream -->
+      <section class="chat-stream" id="chatFeed" aria-live="polite"></section>
+
+      <!-- Floating Neon Composer Dock -->
+      <footer class="composer-dock">
+        <div class="chips-rail" id="promptChips"></div>
+
+        <div class="grammar-status-line" id="liveGrammarBar">
+          <span class="status-dot"></span>
+          <span id="liveGrammarText">Ready — Write in English or Roman Urdu, or tap Mic to speak in Sindhi, Balochi, Seraiki, Urdu, or English.</span>
+        </div>
+
+        <form class="neon-composer" id="composerForm">
+          <button type="button" class="mic-pill" id="micBtn" title="Speak in Sindhi, Balochi, Seraiki, Urdu, or English" aria-label="Voice input">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="2" width="6" height="12" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0" />
+              <line x1="12" y1="17" x2="12" y2="22" />
+              <line x1="8" y1="22" x2="16" y2="22" />
+            </svg>
+          </button>
+
+          <textarea
+            id="promptInput"
+            rows="1"
+            placeholder="Ask anything in English or Roman Urdu — or click Mic to speak in Sindhi, Balochi, Seraiki, Urdu, English..."
+          ></textarea>
+
+          <div class="composer-actions">
+            <button type="button" class="google-quick-btn" id="quickGoogleBtn" title="Open Google Search for current input">
+              G ↗
+            </button>
+            <button type="submit" class="send-pill" id="sendBtn">
+              <span>Ask Horizon</span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4">
+                <path d="M5 12h14M13 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+        </form>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-header">
+        <h2 id="settingsTitle">Horizon Studio Settings</h2>
+        <button class="icon-btn" id="closeSettingsBtn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">
+          <strong>Beyond the Horizon</strong> collects live information from Google News, DuckDuckGo web results, and Wikipedia via its local collector, and writes replies in <strong>English</strong> or <strong>Roman Urdu</strong>. Optionally connect a Gemini API key for deep synthesis.
+        </p>
+
+        <label class="field">
+          <span>Gemini API Key (Optional)</span>
+          <input type="password" id="geminiKeyInput" placeholder="AIza..." autocomplete="off" />
+        </label>
+
+        <label class="field">
+          <span>Gemini Model</span>
+          <select id="geminiModelSelect">
+            <option value="gemini-2.5-flash">gemini-2.5-flash (Fast &amp; Grounded)</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro (Deep Reasoning)</option>
+          </select>
+        </label>
+
+        <label class="checkbox-field">
+          <input type="checkbox" id="liveSearchToggle" checked />
+          <span>Collect live multi-website information &amp; Google links on every command</span>
+        </label>
+
+        <label class="checkbox-field">
+          <input type="checkbox" id="autoSpeakToggle" />
+          <span>Speak answers aloud in selected Voice Language</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-glass" id="resetSettingsBtn">Clear Key</button>
+        <button class="btn-neon" id="saveSettingsBtn">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="src/languages.js"></script>
+  <script defer src="src/knowledge.js"></script>
+  <script defer src="src/domains.js"></script>
+  <script defer src="src/gemini.js"></script>
+  <script defer src="src/app.js"></script>
+</body>
+</html>
