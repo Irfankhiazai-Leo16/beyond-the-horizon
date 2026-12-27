@@ -1,4 +1,4 @@
-// Beyond the Horizon — Clean Minimal Controller
+// Beyond the Horizon — Clean Minimal Interactive Controller
 
 (function (H) {
   const state = {
@@ -6,6 +6,7 @@
     writtenLang: "auto",
     voiceLang: localStorage.getItem("bth_voice_lang") || "en",
     length: localStorage.getItem("bth_length") || "short",
+    interactiveMode: localStorage.getItem("bth_interactive") !== "false",
     grammarEnabled: localStorage.getItem("bth_grammar") !== "false",
     theme: localStorage.getItem("bth_theme") || "dark",
     apiKey: localStorage.getItem("bth_gemini_key") || "",
@@ -41,6 +42,7 @@
     studioPartyName: document.getElementById("studioPartyName"),
     geminiKeyInput: document.getElementById("geminiKeyInput"),
     lengthSelect: document.getElementById("lengthSelect"),
+    interactiveModeToggle: document.getElementById("interactiveModeToggle"),
     grammarCheckToggle: document.getElementById("grammarCheckToggle"),
     autoSpeakToggle: document.getElementById("autoSpeakToggle")
   };
@@ -54,7 +56,6 @@
   }
 
   function formatInline(escaped) {
-    // Support safe interactive markdown links [text](https://...)
     const withLinks = escaped.replace(
       /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
       '<a class="inline-link" href="$2" target="_blank" rel="noopener noreferrer">$1 ↗</a>'
@@ -131,7 +132,7 @@
       <div class="hero-welcome">
         <h2 class="hero-title">Beyond the Horizon</h2>
         <p class="hero-sub">
-          Ask anything by typing or using your voice. Get clear answers with grammar identification and interactive links woven directly inside the response.
+          Ask anything by typing or speaking. I'll ask quick clarifying questions when helpful, research across multiple sources, and answer with grammar feedback.
         </p>
       </div>
     `;
@@ -139,13 +140,7 @@
 
   function updateLiveGrammar() {
     const val = el.promptInput.value;
-    if (!state.grammarEnabled) {
-      el.liveGrammarBar.classList.remove("has-issue");
-      el.liveGrammarText.textContent = "Type or tap the mic to speak...";
-      return;
-    }
-
-    if (!val.trim()) {
+    if (!state.grammarEnabled || !val.trim()) {
       el.liveGrammarBar.classList.remove("has-issue");
       el.liveGrammarText.textContent = "Type or tap the mic to speak...";
       return;
@@ -190,40 +185,40 @@
     window.speechSynthesis.speak(utter);
   }
 
-  function appendAgentBubble({ areaId, markdown, grammarReport }) {
+  function buildGrammarHtml(grammarReport) {
+    if (!state.grammarEnabled || !grammarReport) return "";
+    const cleanCls = grammarReport.isClean ? "clean" : "";
+    const body = grammarReport.isClean
+      ? `<div>Your prompt grammar is clear and well-structured.</div>`
+      : `<ul class="grammar-list">
+          ${grammarReport.issues
+            .map(
+              (i) =>
+                `<li><strong>${escapeHtml(i.type)}:</strong> "${escapeHtml(
+                  i.original
+                )}" &rarr; <strong>"${escapeHtml(i.suggestion)}"</strong> — ${escapeHtml(
+                  i.explanation
+                )}</li>`
+            )
+            .join("")}
+        </ul>
+        <div class="grammar-corrected">Suggested prompt: ${escapeHtml(grammarReport.correctedText)}</div>`;
+
+    return `
+      <div class="grammar-box ${cleanCls}">
+        <div class="grammar-head">
+          <span>Grammar Identification</span>
+          <span>${grammarReport.isClean ? "Clean" : `${grammarReport.issues.length} note(s)`}</span>
+        </div>
+        ${body}
+      </div>
+    `;
+  }
+
+  function appendAgentBubble({ areaId, markdown, grammarReport, includeGrammar = true }) {
     const areaInfo = H.AREAS[areaId] || H.AREAS.all;
     const msg = document.createElement("div");
     msg.className = "msg agent";
-
-    let grammarHtml = "";
-    if (state.grammarEnabled && grammarReport) {
-      const cleanCls = grammarReport.isClean ? "clean" : "";
-      const body = grammarReport.isClean
-        ? `<div>Your prompt grammar is clear and well-structured.</div>`
-        : `<ul class="grammar-list">
-            ${grammarReport.issues
-              .map(
-                (i) =>
-                  `<li><strong>${escapeHtml(i.type)}:</strong> "${escapeHtml(
-                    i.original
-                  )}" &rarr; <strong>"${escapeHtml(i.suggestion)}"</strong> — ${escapeHtml(
-                    i.explanation
-                  )}</li>`
-              )
-              .join("")}
-          </ul>
-          <div class="grammar-corrected">Suggested prompt: ${escapeHtml(grammarReport.correctedText)}</div>`;
-
-      grammarHtml = `
-        <div class="grammar-box ${cleanCls}">
-          <div class="grammar-head">
-            <span>Grammar Identification</span>
-            <span>${grammarReport.isClean ? "Clean" : `${grammarReport.issues.length} note(s)`}</span>
-          </div>
-          ${body}
-        </div>
-      `;
-    }
 
     const titleLabel =
       areaInfo.title === "General"
@@ -241,7 +236,7 @@
           ${renderMarkdown(markdown)}
         </div>
 
-        ${grammarHtml}
+        ${includeGrammar ? buildGrammarHtml(grammarReport) : ""}
       </div>
     `;
 
@@ -257,30 +252,20 @@
     }
   }
 
-  async function handleSubmit(e) {
-    e.preventDefault();
-    const rawInput = el.promptInput.value.trim();
-    if (!rawInput) return;
-
-    const grammarReport = H.analyzeGrammar(rawInput, state.writtenLang);
-    const normalizedPrompt = grammarReport.hadArabicScript ? grammarReport.correctedText : rawInput;
-    const writtenLang = grammarReport.writtenLang;
-    const resolvedArea = H.detectArea(normalizedPrompt, state.area);
-
-    el.promptInput.value = "";
-    el.promptInput.style.height = "auto";
-    updateLiveGrammar();
-
-    appendUserBubble(normalizedPrompt);
+  async function executeDeepResearch({ prompt, writtenLang, grammarReport, details, includeGrammar }) {
+    const resolvedArea = H.detectArea(`${prompt} ${details || ""}`, state.area);
+    const searchInput = prompt;
 
     const loading = document.createElement("div");
     loading.className = "msg agent";
-    loading.innerHTML = `<div class="bubble"><span class="muted">Beyond the Horizon is thinking...</span></div>`;
+    loading.innerHTML = `<div class="bubble"><span class="muted">Researching across sources for "${escapeHtml(
+      prompt.slice(0, 60)
+    )}"...</span></div>`;
     el.chatFeed.appendChild(loading);
     el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
 
     try {
-      const knowledge = await H.fetchCurrentKnowledge(normalizedPrompt, resolvedArea);
+      const knowledge = await H.fetchCurrentKnowledge(searchInput, resolvedArea);
       let markdown = "";
 
       if (state.apiKey) {
@@ -288,25 +273,25 @@
           const gemRes = await H.queryGemini({
             apiKey: state.apiKey,
             model: state.model,
-            prompt: normalizedPrompt,
+            prompt,
             area: resolvedArea,
             writtenLang,
             length: state.length,
             options: state.options,
             grammarReport,
-            knowledge
+            knowledge,
+            details
           });
-          if (gemRes.text) {
-            markdown = gemRes.text;
-          }
-        } catch (err) {
+          if (gemRes.text) markdown = gemRes.text;
+        } catch {
           const local = H.generateLocalResponse({
-            prompt: normalizedPrompt,
+            prompt,
             area: resolvedArea,
             writtenLang,
             length: state.length,
             options: state.options,
-            knowledge
+            knowledge,
+            details
           });
           markdown = local.markdown;
         }
@@ -314,12 +299,13 @@
 
       if (!markdown) {
         const local = H.generateLocalResponse({
-          prompt: normalizedPrompt,
+          prompt,
           area: resolvedArea,
           writtenLang,
           length: state.length,
           options: state.options,
-          knowledge
+          knowledge,
+          details
         });
         markdown = local.markdown;
       }
@@ -328,14 +314,151 @@
       appendAgentBubble({
         areaId: resolvedArea,
         markdown,
-        grammarReport
+        grammarReport,
+        includeGrammar
       });
     } catch (err) {
       loading.remove();
       appendAgentBubble({
         areaId: resolvedArea,
-        markdown: `Unable to process right now: ${err.message}`,
+        markdown: `Unable to complete research right now: ${err.message}`,
+        grammarReport,
+        includeGrammar
+      });
+    }
+  }
+
+  function appendInteractiveClarification({ prompt, writtenLang, grammarReport }) {
+    const iq = H.generateClarifyingQuestions(prompt, writtenLang);
+    const selectedMap = {};
+
+    const card = document.createElement("div");
+    card.className = "msg agent";
+
+    const questionsHtml = iq.questions
+      .map(
+        (q) => `
+        <div class="iq-block" data-qid="${escapeHtml(q.id)}">
+          <div class="iq-label">${escapeHtml(q.prompt)}</div>
+          <div class="iq-options">
+            ${q.options
+              .map(
+                (opt) =>
+                  `<button type="button" class="iq-pill" data-qid="${escapeHtml(q.id)}" data-val="${escapeHtml(
+                    opt
+                  )}">${escapeHtml(opt)}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    const isRoman = writtenLang === "roman_ur";
+
+    card.innerHTML = `
+      <div class="bubble">
+        <div class="agent-header">
+          <span class="agent-name-tag">Beyond the Horizon</span>
+        </div>
+
+        <div class="interactive-card">
+          <div class="interactive-intro">${formatInline(escapeHtml(iq.intro))}</div>
+          ${questionsHtml}
+          <input type="text" class="iq-custom-input" placeholder="${escapeHtml(iq.customPlaceholder)}" />
+          <div class="iq-actions">
+            <button type="button" class="btn-neon iq-submit-btn">${
+              isRoman ? "Research & Answer" : "Research & Answer"
+            }</button>
+            <button type="button" class="btn-glass iq-skip-btn">${
+              isRoman ? "Seedha Jawab Dein" : "Answer Directly"
+            }</button>
+          </div>
+        </div>
+
+        ${buildGrammarHtml(grammarReport)}
+      </div>
+    `;
+
+    card.querySelectorAll(".iq-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const qid = btn.getAttribute("data-qid");
+        const val = btn.getAttribute("data-val");
+        const wasSelected = btn.classList.contains("selected");
+
+        card.querySelectorAll(`.iq-pill[data-qid="${qid}"]`).forEach((b) => b.classList.remove("selected"));
+        if (wasSelected) {
+          delete selectedMap[qid];
+        } else {
+          btn.classList.add("selected");
+          selectedMap[qid] = val;
+        }
+      });
+    });
+
+    const finalizeAndResearch = (skipDetails) => {
+      const customText = card.querySelector(".iq-custom-input").value.trim();
+      const chosen = Object.values(selectedMap);
+      if (customText) chosen.push(customText);
+      const details = skipDetails ? "" : chosen.join(", ");
+
+      // Replace interactive form inside this bubble with a compact summary tag
+      const container = card.querySelector(".interactive-card");
+      container.innerHTML = `<div class="iq-summary-tag">${
+        details ? `Focus selected: ${escapeHtml(details)}` : "Researching directly..."
+      }</div>`;
+
+      executeDeepResearch({
+        prompt,
+        writtenLang,
+        grammarReport,
+        details,
+        includeGrammar: false
+      });
+    };
+
+    card.querySelector(".iq-submit-btn").addEventListener("click", () => finalizeAndResearch(false));
+    card.querySelector(".iq-skip-btn").addEventListener("click", () => finalizeAndResearch(true));
+    card.querySelector(".iq-custom-input").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        finalizeAndResearch(false);
+      }
+    });
+
+    el.chatFeed.appendChild(card);
+    el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const rawInput = el.promptInput.value.trim();
+    if (!rawInput) return;
+
+    const grammarReport = H.analyzeGrammar(rawInput, state.writtenLang);
+    const normalizedPrompt = grammarReport.hadArabicScript ? grammarReport.correctedText : rawInput;
+    const writtenLang = grammarReport.writtenLang;
+
+    el.promptInput.value = "";
+    el.promptInput.style.height = "auto";
+    updateLiveGrammar();
+
+    appendUserBubble(normalizedPrompt);
+
+    if (state.interactiveMode) {
+      appendInteractiveClarification({
+        prompt: normalizedPrompt,
+        writtenLang,
         grammarReport
+      });
+    } else {
+      await executeDeepResearch({
+        prompt: normalizedPrompt,
+        writtenLang,
+        grammarReport,
+        details: "",
+        includeGrammar: true
       });
     }
   }
@@ -435,6 +558,7 @@
       el.studioPartyName.value = state.options.partyName;
       el.geminiKeyInput.value = state.apiKey;
       el.lengthSelect.value = state.length;
+      el.interactiveModeToggle.checked = state.interactiveMode;
       el.grammarCheckToggle.checked = state.grammarEnabled;
       el.autoSpeakToggle.checked = state.autoSpeak;
       el.settingsModal.classList.remove("hidden");
@@ -448,6 +572,7 @@
       state.options.partyName = el.studioPartyName.value.trim() || "Progressive Citizens Party";
       state.apiKey = el.geminiKeyInput.value.trim();
       state.length = el.lengthSelect.value;
+      state.interactiveMode = el.interactiveModeToggle.checked;
       state.grammarEnabled = el.grammarCheckToggle.checked;
       state.autoSpeak = el.autoSpeakToggle.checked;
 
@@ -456,6 +581,7 @@
       localStorage.setItem("bth_party", state.options.partyName);
       localStorage.setItem("bth_gemini_key", state.apiKey);
       localStorage.setItem("bth_length", state.length);
+      localStorage.setItem("bth_interactive", String(state.interactiveMode));
       localStorage.setItem("bth_grammar", String(state.grammarEnabled));
       localStorage.setItem("bth_auto_speak", String(state.autoSpeak));
 
