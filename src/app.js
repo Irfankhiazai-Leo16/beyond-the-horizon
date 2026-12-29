@@ -1,5 +1,6 @@
-// Beyond the Horizon — Minimal Interactive UI with CRAFT Tag Bar
-// All grammar analysis, interactive clarification, live web research, and CRAFT synthesis run on the backend.
+// Beyond the Horizon — Minimal Interactive UI with Free-Tier Pro Features
+// Supports: CRAFT Presets & Tags, Multi-Turn Memory, Chat Persistence, File Attach (RAG),
+// Copy/Export (.md), Safety Guardrail Banners, Smart Clarification Skip, and Streaming Reveal.
 
 (function () {
   const VOICE_SPEECH_MAP = {
@@ -8,6 +9,37 @@
     sd: { speech: "sd-PK", fallback: "ur-PK", tts: "sd-PK" },
     bal: { speech: "ur-PK", tts: "ur-PK" },
     skr: { speech: "ur-PK", tts: "ur-PK" }
+  };
+
+  const CRAFT_PRESETS = {
+    language: {
+      context: "Language & Grammar",
+      role: "Language Terminal Coach",
+      action: "Polish Grammar & Style",
+      format: "Bullet Points",
+      tone: "Friendly"
+    },
+    exam: {
+      context: "Education",
+      role: "Teacher / Tutor",
+      action: "Create Test / MCQs",
+      format: "Q&A / Quiz",
+      tone: "Simple (Easy Words)"
+    },
+    health: {
+      context: "Health",
+      role: "Medical Advisor",
+      action: "Analyze Symptoms",
+      format: "Concise (2-5 lines)",
+      tone: "Clear & Neutral"
+    },
+    politics: {
+      context: "Politics",
+      role: "Neutral Political Analyst",
+      action: "Compare",
+      format: "Comparison Table",
+      tone: "Clear & Neutral"
+    }
   };
 
   const CRAFT_SCHEMA = {
@@ -91,16 +123,31 @@
     "ی":"i","ي":"i","ے":"e","؟":"?","۔":"."
   };
 
+  const HISTORY_KEY = "bth_chat_history_v1";
+
+  function loadSavedHistory() {
+    try {
+      const raw = localStorage.getItem(HISTORY_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+
   const state = {
     voiceLang: localStorage.getItem("bth_voice_lang") || "en",
     length: localStorage.getItem("bth_length") || "short",
     interactiveMode: localStorage.getItem("bth_interactive") !== "false",
+    streamEffect: localStorage.getItem("bth_stream") !== "false",
     grammarEnabled: localStorage.getItem("bth_grammar") !== "false",
     theme: localStorage.getItem("bth_theme") || "dark",
     apiKey: localStorage.getItem("bth_gemini_key") || "",
     autoSpeak: localStorage.getItem("bth_auto_speak") === "true",
     craft: { context: "", role: "", action: "", format: "", tone: "" },
     activeCraftKey: null,
+    attachedFileName: "",
+    attachedDocText: "",
+    history: loadSavedHistory(),
     isListening: false,
     recognition: null
   };
@@ -108,6 +155,7 @@
   const el = {
     themeToggleBtn: document.getElementById("themeToggleBtn"),
     chatFeed: document.getElementById("chatFeed"),
+    presetRail: document.getElementById("presetRail"),
     craftBar: document.getElementById("craftBar"),
     craftResetBtn: document.getElementById("craftResetBtn"),
     craftPopover: document.getElementById("craftPopover"),
@@ -115,6 +163,9 @@
     craftPopClose: document.getElementById("craftPopClose"),
     craftPopOptions: document.getElementById("craftPopOptions"),
     craftPopInput: document.getElementById("craftPopInput"),
+    attachedFileChip: document.getElementById("attachedFileChip"),
+    fileInput: document.getElementById("fileInput"),
+    attachBtn: document.getElementById("attachBtn"),
     composerForm: document.getElementById("composerForm"),
     promptInput: document.getElementById("promptInput"),
     micBtn: document.getElementById("micBtn"),
@@ -128,9 +179,16 @@
     geminiKeyInput: document.getElementById("geminiKeyInput"),
     lengthSelect: document.getElementById("lengthSelect"),
     interactiveModeToggle: document.getElementById("interactiveModeToggle"),
+    streamEffectToggle: document.getElementById("streamEffectToggle"),
     grammarCheckToggle: document.getElementById("grammarCheckToggle"),
     autoSpeakToggle: document.getElementById("autoSpeakToggle")
   };
+
+  function saveHistory() {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(state.history.slice(-24)));
+    } catch {}
+  }
 
   function toRomanIfNeeded(text) {
     if (!/[\u0600-\u06FF]/.test(text || "")) return text;
@@ -200,7 +258,10 @@
       }
       flushTable();
 
-      if (/^[-*]\s+/.test(line)) {
+      if (/^>\s+/.test(line)) {
+        flushLists();
+        html += `<p style="border-left:2px solid var(--neon-teal);padding-left:10px;opacity:0.9;">${formatInline(escapeHtml(line.replace(/^>\s+/, "")))}</p>`;
+      } else if (/^[-*]\s+/.test(line)) {
         if (inOl) { html += "</ol>"; inOl = false; }
         if (!inUl) { html += "<ul>"; inUl = true; }
         html += `<li>${formatInline(escapeHtml(line.replace(/^[-*]\s+/, "")))}</li>`;
@@ -222,7 +283,7 @@
     return html;
   }
 
-  // CRAFT UI Helpers
+  // CRAFT helpers
   function hasAnyCraft() {
     return Object.values(state.craft).some((v) => v && v.trim());
   }
@@ -298,15 +359,55 @@
       .join("")}</div>`;
   }
 
+  function renderAttachedChip() {
+    if (!state.attachedFileName) {
+      el.attachedFileChip.classList.add("hidden");
+      el.attachedFileChip.innerHTML = "";
+      return;
+    }
+    el.attachedFileChip.classList.remove("hidden");
+    el.attachedFileChip.innerHTML = `<span>📄 ${escapeHtml(state.attachedFileName)}</span><button type="button" title="Remove attachment">&times;</button>`;
+    el.attachedFileChip.querySelector("button").addEventListener("click", () => {
+      state.attachedFileName = "";
+      state.attachedDocText = "";
+      el.fileInput.value = "";
+      renderAttachedChip();
+    });
+  }
+
   function renderWelcomeHero() {
     el.chatFeed.innerHTML = `
       <div class="hero-welcome">
         <h2 class="hero-title">Beyond the Horizon</h2>
         <p class="hero-sub">
-          Select CRAFT tags below or just type or speak to begin.
+          Pick a preset or CRAFT tags below, attach notes, or just type or speak.
         </p>
       </div>
     `;
+  }
+
+  function restorePersistedChat() {
+    if (!state.history.length) {
+      renderWelcomeHero();
+      return;
+    }
+    el.chatFeed.innerHTML = "";
+    for (const turn of state.history) {
+      if (turn.role === "user") {
+        appendUserBubble(turn.text, turn.craft, false);
+      } else {
+        appendAgentBubble({
+          answer: turn.text,
+          domainLabel: turn.domainLabel || "",
+          grammar: turn.grammar || null,
+          includeGrammar: Boolean(turn.grammar),
+          craftSnapshot: turn.craft || null,
+          safetyAlert: turn.safetyAlert || null,
+          animateStream: false,
+          persist: false
+        });
+      }
+    }
   }
 
   function removeHeroIfPresent() {
@@ -314,13 +415,18 @@
     if (hero) hero.remove();
   }
 
-  function appendUserBubble(text, craftSnapshot) {
+  function appendUserBubble(text, craftSnapshot, persist = true) {
     removeHeroIfPresent();
     const msg = document.createElement("div");
     msg.className = "msg user";
     msg.innerHTML = `<div class="bubble">${buildCraftBadgesHtml(craftSnapshot)}${escapeHtml(text)}</div>`;
     el.chatFeed.appendChild(msg);
     el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
+
+    if (persist) {
+      state.history.push({ role: "user", text, craft: craftSnapshot });
+      saveHistory();
+    }
   }
 
   function speakText(text) {
@@ -328,12 +434,25 @@
     window.speechSynthesis.cancel();
     const clean = text
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/[*#|`_]/g, " ")
+      .replace(/[*#|`_>]/g, " ")
       .replace(/\s+/g, " ")
       .trim();
     const utter = new SpeechSynthesisUtterance(clean);
     utter.lang = VOICE_SPEECH_MAP[state.voiceLang]?.tts || "en-US";
     window.speechSynthesis.speak(utter);
+  }
+
+  function exportMarkdownFile(content, label) {
+    const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeName = (label || "horizon-notes").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    a.href = url;
+    a.download = `${safeName}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   function buildGrammarHtml(grammar) {
@@ -367,32 +486,96 @@
     `;
   }
 
-  function appendAgentBubble({ answer, domainLabel, grammar, includeGrammar, craftSnapshot }) {
+  function streamRenderText(targetEl, fullMarkdown) {
+    const words = fullMarkdown.split(/(\s+)/);
+    let idx = 0;
+    let built = "";
+    const step = () => {
+      const chunk = words.slice(idx, idx + 8).join("");
+      built += chunk;
+      idx += 8;
+      targetEl.innerHTML = renderMarkdown(built);
+      el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
+      if (idx < words.length) {
+        requestAnimationFrame(() => setTimeout(step, 18));
+      } else {
+        targetEl.innerHTML = renderMarkdown(fullMarkdown);
+      }
+    };
+    step();
+  }
+
+  function appendAgentBubble({
+    answer,
+    domainLabel,
+    grammar,
+    includeGrammar,
+    craftSnapshot,
+    safetyAlert,
+    animateStream = true,
+    persist = true
+  }) {
     const msg = document.createElement("div");
     msg.className = "msg agent";
     const titleLabel = domainLabel
       ? `Beyond the Horizon · ${escapeHtml(domainLabel)}`
       : "Beyond the Horizon";
 
+    const safetyHtml = safetyAlert?.message
+      ? `<div class="safety-banner">${formatInline(escapeHtml(safetyAlert.message))}</div>`
+      : "";
+
     msg.innerHTML = `
       <div class="bubble">
         <div class="agent-header">
           <span class="agent-name-tag">${titleLabel}</span>
-          <button type="button" class="speak-btn" title="Listen">🔊 Listen</button>
+          <div class="agent-actions">
+            <button type="button" class="action-mini-btn copy-btn" title="Copy reply">Copy</button>
+            <button type="button" class="action-mini-btn export-btn" title="Export as Markdown note">Export .md</button>
+            <button type="button" class="speak-btn" title="Listen">🔊 Listen</button>
+          </div>
         </div>
         ${buildCraftBadgesHtml(craftSnapshot)}
-        <div class="response-body">
-          ${renderMarkdown(answer)}
-        </div>
+        ${safetyHtml}
+        <div class="response-body"></div>
         ${includeGrammar ? buildGrammarHtml(grammar) : ""}
       </div>
     `;
 
-    msg.querySelector(".speak-btn").addEventListener("click", () => speakText(answer));
+    const bodyEl = msg.querySelector(".response-body");
     el.chatFeed.appendChild(msg);
-    el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
 
-    if (state.autoSpeak) speakText(answer);
+    if (animateStream && state.streamEffect && answer.length > 20) {
+      streamRenderText(bodyEl, answer);
+    } else {
+      bodyEl.innerHTML = renderMarkdown(answer);
+      el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
+    }
+
+    msg.querySelector(".speak-btn").addEventListener("click", () => speakText(answer));
+    msg.querySelector(".export-btn").addEventListener("click", () => exportMarkdownFile(answer, domainLabel));
+    const copyBtn = msg.querySelector(".copy-btn");
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(answer);
+        copyBtn.textContent = "Copied";
+        setTimeout(() => (copyBtn.textContent = "Copy"), 1500);
+      } catch {}
+    });
+
+    if (persist) {
+      state.history.push({
+        role: "model",
+        text: answer,
+        domainLabel,
+        grammar: includeGrammar ? grammar : null,
+        craft: craftSnapshot,
+        safetyAlert
+      });
+      saveHistory();
+    }
+
+    if (persist && state.autoSpeak) speakText(answer);
   }
 
   async function callBackend(path, payload) {
@@ -413,12 +596,15 @@
     el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
 
     try {
+      const priorHistory = state.history.slice(-7, -1).map((t) => ({ role: t.role, text: t.text }));
       const data = await callBackend("/api/ask", {
         prompt,
         details,
         length: state.length,
         apiKey: state.apiKey,
-        craft: craftSnapshot
+        craft: craftSnapshot,
+        history: priorHistory,
+        docText: state.attachedDocText
       });
       loading.remove();
       appendAgentBubble({
@@ -426,7 +612,10 @@
         domainLabel: data.domainLabel,
         grammar: data.grammar,
         includeGrammar,
-        craftSnapshot
+        craftSnapshot,
+        safetyAlert: data.safetyAlert || null,
+        animateStream: true,
+        persist: true
       });
     } catch (err) {
       loading.remove();
@@ -435,7 +624,9 @@
         domainLabel: "",
         grammar: null,
         includeGrammar: false,
-        craftSnapshot: null
+        craftSnapshot: null,
+        animateStream: false,
+        persist: false
       });
     }
   }
@@ -536,11 +727,11 @@
     const cleanPrompt = toRomanIfNeeded(rawInput);
     el.promptInput.value = "";
     el.promptInput.style.height = "auto";
-    appendUserBubble(cleanPrompt, craftSnapshot);
 
-    // If user already configured CRAFT tags clearly (2+ tags), go straight to tailored answer!
-    const filledCraftCount = Object.values(craftSnapshot).filter((v) => v && v.trim()).length;
-    if (state.interactiveMode && filledCraftCount < 2) {
+    const priorCount = state.history.length;
+    appendUserBubble(cleanPrompt, craftSnapshot, true);
+
+    if (state.interactiveMode && priorCount === 0 && Object.values(craftSnapshot).filter((v) => v && v.trim()).length < 2) {
       const loading = document.createElement("div");
       loading.className = "msg agent";
       loading.innerHTML = `<div class="bubble"><span class="muted">Analyzing your request...</span></div>`;
@@ -550,10 +741,20 @@
       try {
         const clarifyResp = await callBackend("/api/clarify", {
           prompt: cleanPrompt,
-          craft: craftSnapshot
+          craft: craftSnapshot,
+          history: state.history.slice(0, -1)
         });
         loading.remove();
-        renderClarificationBubble(cleanPrompt, clarifyResp, craftSnapshot);
+        if (clarifyResp.skip || !clarifyResp.clarify) {
+          await askBackendAndRender({
+            prompt: cleanPrompt,
+            details: "",
+            includeGrammar: true,
+            craftSnapshot
+          });
+        } else {
+          renderClarificationBubble(cleanPrompt, clarifyResp, craftSnapshot);
+        }
       } catch (err) {
         loading.remove();
         appendAgentBubble({
@@ -561,7 +762,9 @@
           domainLabel: "",
           grammar: null,
           includeGrammar: false,
-          craftSnapshot: null
+          craftSnapshot: null,
+          animateStream: false,
+          persist: false
         });
       }
     } else {
@@ -638,7 +841,34 @@
   function init() {
     applyTheme(state.theme);
     updateCraftTagsUI();
-    renderWelcomeHero();
+    restorePersistedChat();
+
+    // One-click CRAFT presets
+    el.presetRail.querySelectorAll(".preset-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const pKey = chip.getAttribute("data-preset");
+        if (CRAFT_PRESETS[pKey]) {
+          state.craft = { ...CRAFT_PRESETS[pKey] };
+          updateCraftTagsUI();
+          closeCraftPopover();
+          el.promptInput.focus();
+        }
+      });
+    });
+
+    // Attach notes / textbook file (.txt, .md, .csv, .json)
+    el.attachBtn.addEventListener("click", () => el.fileInput.click());
+    el.fileInput.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.attachedFileName = file.name;
+        state.attachedDocText = String(reader.result || "").slice(0, 24000);
+        renderAttachedChip();
+      };
+      reader.readAsText(file);
+    });
 
     el.craftBar.querySelectorAll(".craft-tag").forEach((btn) => {
       btn.addEventListener("click", () => openCraftPopover(btn.getAttribute("data-craft")));
@@ -679,13 +909,19 @@
 
     el.composerForm.addEventListener("submit", handleSubmit);
     el.micBtn.addEventListener("click", toggleVoiceInput);
-    el.clearChatBtn.addEventListener("click", renderWelcomeHero);
+
+    el.clearChatBtn.addEventListener("click", () => {
+      state.history = [];
+      saveHistory();
+      renderWelcomeHero();
+    });
 
     el.openSettingsBtn.addEventListener("click", () => {
       el.voiceLangSelect.value = state.voiceLang;
       el.geminiKeyInput.value = state.apiKey;
       el.lengthSelect.value = state.length;
       el.interactiveModeToggle.checked = state.interactiveMode;
+      el.streamEffectToggle.checked = state.streamEffect;
       el.grammarCheckToggle.checked = state.grammarEnabled;
       el.autoSpeakToggle.checked = state.autoSpeak;
       el.settingsModal.classList.remove("hidden");
@@ -698,6 +934,7 @@
       state.apiKey = el.geminiKeyInput.value.trim();
       state.length = el.lengthSelect.value;
       state.interactiveMode = el.interactiveModeToggle.checked;
+      state.streamEffect = el.streamEffectToggle.checked;
       state.grammarEnabled = el.grammarCheckToggle.checked;
       state.autoSpeak = el.autoSpeakToggle.checked;
 
@@ -705,6 +942,7 @@
       localStorage.setItem("bth_gemini_key", state.apiKey);
       localStorage.setItem("bth_length", state.length);
       localStorage.setItem("bth_interactive", String(state.interactiveMode));
+      localStorage.setItem("bth_stream", String(state.streamEffect));
       localStorage.setItem("bth_grammar", String(state.grammarEnabled));
       localStorage.setItem("bth_auto_speak", String(state.autoSpeak));
 
