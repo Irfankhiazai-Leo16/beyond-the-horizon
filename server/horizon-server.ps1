@@ -402,14 +402,84 @@ function Collect-LiveWebData([string]$query, [string]$intent, [string]$subject) 
   }
 }
 
-function Invoke-BackendGemini([string]$apiKey, [string]$prompt, [string]$details, [string]$lang, [string]$intent, [string]$length, $webData, $craft) {
+$ResearchCache = @{}
+$CacheTtlMinutes = 15
+
+function Test-SafetyAlert([string]$text, [string]$lang) {
+  $q = $text.ToLowerInvariant()
+  if ($q -match "(suicide|self[- ]?harm|kill myself|end my life|want to die|khudkushi|marna chahta|jeene ka dil nahi)") {
+    return [PSCustomObject]@{
+      level = "crisis"
+      message = if ($lang -eq "roman_ur") {
+        "**Aap akelay nahi hain.** Agar aap shaded zehni takleef mein hain to foran kisi bharosemand shakhs ya **Umang Helpline Pakistan (0311-7786264)** se rabta karein. Global helplines: [findahelpline.com](https://findahelpline.com/)."
+      } else {
+        "**You are not alone.** If you are in crisis or feeling overwhelmed, please reach out right now to someone you trust or **Umang Helpline Pakistan (0311-7786264)**. International helplines: [findahelpline.com](https://findahelpline.com/)."
+      }
+    }
+  }
+  if ($q -match "(chest pain|shortness of breath|difficulty breathing|can'?t breathe|unconscious|fainting|stroke|severe bleeding|seene mein dard|saans ki takleef|behoshi)") {
+    return [PSCustomObject]@{
+      level = "emergency"
+      message = if ($lang -eq "roman_ur") {
+        "**Urgent Medical Warning:** Yeh alamat emergency ho sakti hain. Foran qareebi **ER / Emergency (1122)** se rabta karein ya kisi ko hospital le kar jayein."
+      } else {
+        "**Urgent Medical Warning:** These symptoms may indicate a medical emergency. Seek immediate care (**ER / Rescue 1122**) rather than waiting for online advice."
+      }
+    }
+  }
+  return $null
+}
+
+function Get-RelevantDocChunks([string]$docText, [string]$query) {
+  if ([string]::IsNullOrWhiteSpace($docText)) { return @() }
+  $paragraphs = $docText -split "(\r?\n){2,}" | ForEach-Object { $_.Trim() } | Where-Object { $_.Length -gt 20 }
+  if ($paragraphs.Count -eq 0) { return @($docText.Substring(0, [Math]::Min(600, $docText.Length))) }
+  $terms = ($query.ToLowerInvariant() -split "[^a-z0-9]+") | Where-Object { $_.Length -gt 2 } | Select-Object -Unique
+  $scored = foreach ($p in $paragraphs) {
+    $low = $p.ToLowerInvariant()
+    $score = 0
+    foreach ($t in $terms) {
+      if ($low.Contains($t)) { $score++ }
+    }
+    [PSCustomObject]@{ text = $p; score = $score }
+  }
+  return @($scored | Sort-Object -Property score -Descending | Select-Object -First 3 | ForEach-Object {
+    if ($_.text.Length -gt 480) { $_.text.Substring(0, 480) + "..." } else { $_.text }
+  })
+}
+
+function Should-SkipClarify([string]$prompt, [string]$intent, $craft, [int]$historyCount) {
+  if ($historyCount -gt 0) { return $true }
+  $filledCraft = 0
+  if ($craft) {
+    foreach ($k in @("context","role","action","format","tone")) {
+      if (-not [string]::IsNullOrWhiteSpace([string]$craft.$k)) { $filledCraft++ }
+    }
+  }
+  if ($filledCraft -ge 2) { return $true }
+  $q = $prompt.Trim().ToLowerInvariant()
+  if ($q -match "^(when was|who was|who invented|who founded|what year|what is the capital of|define )\b") { return $true }
+  if ($intent -eq "concept_term" -and ($q -split "\s+").Count -ge 4) { return $true }
+  return $false
+}
+
+function Invoke-BackendGemini([string]$apiKey, [string]$prompt, [string]$details, [string]$lang, [string]$intent, [string]$length, $webData, $craft, $history, $docChunks) {
   $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$([System.Uri]::EscapeDataString($apiKey))"
   $langRule = if ($lang -eq "roman_ur") {
     "Write strictly in natural Roman Urdu (Latin script). Never use Urdu/Arabic script."
   } else {
     "Write in clear, natural English."
   }
-  $refText = ($webData.refs | ForEach-Object { "- $($_.title) ($($_.url)): $($_.snippet)" }) -join "`n"
+  $numberedRefs = New-Object System.Collections.Generic.List[string]
+  $refMap = @{}
+  $rNum = 1
+  foreach ($rf in $webData.refs) {
+    $numberedRefs.Add("[$rNum] $($rf.source) - $($rf.title): $($rf.snippet)")
+    $refMap["$rNum"] = "[$($rf.source)]($($rf.url))"
+    $rNum++
+  }
+  $refText = $numberedRefs -join "`n"
+  $docBlock = if ($docChunks -and $docChunks.Count -gt 0) { "Attached user notes/chapter excerpts:`n" + ($docChunks -join "`n---`n") } else { "" }
   $cContext = if ($craft -and $craft.context) { $craft.context } else { "Auto-detect from prompt" }
   $cRole    = if ($craft -and $craft.role)    { $craft.role }    else { "Helpful AI Agent" }
   $cAction  = if ($craft -and $craft.action)  { $craft.action }  else { "Answer directly & clearly" }
@@ -428,24 +498,40 @@ FOLLOW THIS CRAFT SPECIFICATION STRICTLY:
 
 Rules:
 1. Never start with boilerplate headings like "Summary:" or "Beyond the Horizon:". Start directly with the answer.
-2. Only add sections relevant to the prompt and CRAFT settings (e.g., Pronunciation & Grammar for language topics; Historical Context for biography/history).
-3. Include 1-3 relevant clickable markdown links [source](url) woven naturally inside your response. Never force generic Google News links unless asked about news/politics.
+2. Only add sections relevant to the prompt and CRAFT settings.
+3. CITATION RULE: Only cite verified sources using bracket IDs like [1], [2], [3] from the numbered list below. NEVER invent URLs.
+$docBlock
 User context/details: $details
-Live gathered references:
+Verified sources:
 $refText
 "@
 
+  $contentsList = New-Object System.Collections.Generic.List[object]
+  if ($history) {
+    foreach ($turn in ($history | Select-Object -Last 6)) {
+      $role = if ($turn.role -eq "model") { "model" } else { "user" }
+      if (-not [string]::IsNullOrWhiteSpace([string]$turn.text)) {
+        $contentsList.Add(@{ role = $role; parts = @(@{ text = [string]$turn.text }) })
+      }
+    }
+  }
+  $contentsList.Add(@{ role = "user"; parts = @(@{ text = $prompt }) })
+
   $payload = @{
     system_instruction = @{ parts = @(@{ text = $sys }) }
-    contents = @(@{ role = "user"; parts = @(@{ text = $prompt }) })
-    tools = @(@{ google_search = @{} })
-    generationConfig = @{ temperature = 0.4; maxOutputTokens = if ($length -eq "detailed") { 900 } else { 480 } }
-  } | ConvertTo-Json -Depth 6
+    contents = $contentsList.ToArray()
+    generationConfig = @{ temperature = 0.4; maxOutputTokens = if ($length -eq "detailed") { 900 } else { 520 } }
+  } | ConvertTo-Json -Depth 7
 
-  $resp = Invoke-RestMethod -Uri $endpoint -Method Post -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($payload)) -TimeoutSec 12
+  $resp = Invoke-RestMethod -Uri $endpoint -Method Post -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($payload)) -TimeoutSec 14
   $parts = $resp.candidates[0].content.parts
-  $text = ($parts | Where-Object { $_.text } | ForEach-Object { $_.text }) -join "`n"
-  return $text.Trim()
+  $text = (($parts | Where-Object { $_.text } | ForEach-Object { $_.text }) -join "`n").Trim()
+
+  # Replace verified [1], [2], [3] markers with real markdown links
+  foreach ($k in $refMap.Keys) {
+    $text = $text -replace "\[$k\]", $refMap[$k]
+  }
+  return $text
 }
 
 function Synthesize-LiveAnswer([string]$prompt, [string]$details, [string]$lang, [string]$intent, [string]$subject, [string]$length, $webData, $craft, $grammar) {
@@ -643,12 +729,17 @@ try {
         $bodyRaw = Read-ExactBodyBytes $stream $contentLength
         $req = $bodyRaw | ConvertFrom-Json
         $prompt = [string]$req.prompt
+        $craft = $req.craft
+        $histCount = if ($req.history) { @($req.history).Count } else { 0 }
         $grammar = Analyze-Grammar $prompt
-        $intent = Get-QueryIntent $prompt
+        $craftHint = if ($craft) { "$($craft.context) $($craft.role) $($craft.action)" } else { "" }
+        $intent = Get-QueryIntent "$prompt $craftHint"
         $subject = Get-TopicSubject $prompt
-        $iq = Build-ClarifyingQuestions $prompt $grammar.writtenLang $intent $subject
+        $skip = Should-SkipClarify $prompt $intent $craft $histCount
+        $iq = if ($skip) { $null } else { Build-ClarifyingQuestions $prompt $grammar.writtenLang $intent $subject }
 
         $resp = [PSCustomObject]@{
+          skip        = $skip
           grammar     = $grammar
           intent      = $intent
           subject     = $subject
@@ -666,29 +757,48 @@ try {
         $prompt = [string]$req.prompt
         $details = [string]$req.details
         $craft = $req.craft
+        $history = $req.history
+        $docText = [string]$req.docText
         $length = if ($req.length) { [string]$req.length } else { "short" }
         $apiKey = if ($req.apiKey) { [string]$req.apiKey } elseif ($env:GEMINI_API_KEY) { [string]$env:GEMINI_API_KEY } else { "" }
 
         $grammar = Analyze-Grammar $prompt
+        $safetyAlert = Test-SafetyAlert "$prompt $details" $grammar.writtenLang
         $craftHint = if ($craft) { "$($craft.context) $($craft.role) $($craft.action)" } else { "" }
         $isLanguagePolish = ($craft -and ($craft.action -match "Grammar|Polish" -or $craft.role -match "Language"))
         $intent = Get-QueryIntent "$prompt $details $craftHint"
         $subject = Get-TopicSubject $(if ($grammar.correctedText) { $grammar.correctedText } else { $prompt })
-        $webData = if ($isLanguagePolish) {
-          [PSCustomObject]@{ wikiExtract = ""; pronunciation = ""; facts = @(); refs = @() }
+
+        # Attached textbook / notes RAG
+        $docChunks = Get-RelevantDocChunks $docText "$prompt $subject"
+
+        # Cache lookup (15-min TTL)
+        $cacheKey = "$intent|$($subject.ToLowerInvariant())"
+        $cacheHit = $false
+        if ($isLanguagePolish) {
+          $webData = [PSCustomObject]@{ wikiExtract = ""; pronunciation = ""; facts = @(); refs = @() }
+        } elseif ($ResearchCache.ContainsKey($cacheKey) -and ((Get-Date) - $ResearchCache[$cacheKey].ts).TotalMinutes -lt $CacheTtlMinutes) {
+          $webData = $ResearchCache[$cacheKey].data
+          $cacheHit = $true
         } else {
-          Collect-LiveWebData $prompt $intent $subject
+          $webData = Collect-LiveWebData $prompt $intent $subject
+          $ResearchCache[$cacheKey] = @{ ts = (Get-Date); data = $webData }
         }
 
         $answer = ""
         if (-not [string]::IsNullOrWhiteSpace($apiKey)) {
           try {
-            $answer = Invoke-BackendGemini $apiKey $prompt $details $grammar.writtenLang $intent $length $webData $craft
+            $answer = Invoke-BackendGemini $apiKey $prompt $details $grammar.writtenLang $intent $length $webData $craft $history $docChunks
           } catch {}
         }
 
         if ([string]::IsNullOrWhiteSpace($answer)) {
           $answer = Synthesize-LiveAnswer $prompt $details $grammar.writtenLang $intent $subject $length $webData $craft $grammar
+          if ($docChunks.Count -gt 0) {
+            $docHeader = if ($grammar.writtenLang -eq "roman_ur") { "### Aap ke Attached Notes se Aham Hissa" } else { "### From Your Attached Notes" }
+            $docBody = ($docChunks | ForEach-Object { "> $_" }) -join "`n`n"
+            $answer = "$docHeader`n`n$docBody`n`n$answer"
+          }
         }
 
         $areaMap = @{
@@ -706,6 +816,8 @@ try {
           domainLabel = $domainLabel
           grammar     = $grammar
           writtenLang = $grammar.writtenLang
+          safetyAlert = $safetyAlert
+          cacheHit    = $cacheHit
         }
         $bytes = [System.Text.Encoding]::UTF8.GetBytes(($resp | ConvertTo-Json -Depth 6))
         Send-HttpResponse $stream 200 "OK" "application/json; charset=utf-8" $bytes
