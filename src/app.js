@@ -1,5 +1,5 @@
-// Beyond the Horizon — Pure Minimal Frontend UI
-// All grammar analysis, clarifying questions, live web research, and synthesis execute on the backend (/api/clarify, /api/ask).
+// Beyond the Horizon — Minimal Interactive UI with CRAFT Tag Bar
+// All grammar analysis, interactive clarification, live web research, and CRAFT synthesis run on the backend.
 
 (function () {
   const VOICE_SPEECH_MAP = {
@@ -10,7 +10,79 @@
     skr: { speech: "ur-PK", tts: "ur-PK" }
   };
 
-  // Minimal Romanizer only for Web Speech mic output if browser returns Perso-Arabic script
+  const CRAFT_SCHEMA = {
+    context: {
+      title: "C — Context / Content",
+      defaultLabel: "Context",
+      placeholder: "Or type custom context / topic...",
+      options: [
+        "Language & Grammar",
+        "Education",
+        "Health",
+        "Psychology",
+        "Politics",
+        "Current Affairs",
+        "History & Culture",
+        "Technology & AI"
+      ]
+    },
+    role: {
+      title: "R — Role (Who should the agent act as?)",
+      defaultLabel: "Role",
+      placeholder: "Or type custom role (e.g., Editor, Coach)...",
+      options: [
+        "Language Terminal Coach",
+        "Teacher / Tutor",
+        "Medical Advisor",
+        "Psychologist",
+        "Neutral Political Analyst",
+        "Party Strategist",
+        "Research Assistant"
+      ]
+    },
+    action: {
+      title: "A — Action (What should it do?)",
+      defaultLabel: "Action",
+      placeholder: "Or type custom action...",
+      options: [
+        "Explain",
+        "Polish Grammar & Style",
+        "Make Short Notes",
+        "Create Test / MCQs",
+        "Plan Syllabus",
+        "Compare",
+        "Analyze Symptoms",
+        "Step-by-Step Guide"
+      ]
+    },
+    format: {
+      title: "F — Format (How should it look?)",
+      defaultLabel: "Format",
+      placeholder: "Or type custom format...",
+      options: [
+        "Concise (2-5 lines)",
+        "Bullet Points",
+        "Comparison Table",
+        "Step-by-Step",
+        "Q&A / Quiz",
+        "Detailed Guide"
+      ]
+    },
+    tone: {
+      title: "T — Tone (Style of reply)",
+      defaultLabel: "Tone",
+      placeholder: "Or type custom tone...",
+      options: [
+        "Clear & Neutral",
+        "Friendly",
+        "Academic / Formal",
+        "Empathetic",
+        "Direct & Practical",
+        "Simple (Easy Words)"
+      ]
+    }
+  };
+
   const ARABIC_CHAR_MAP = {
     "ا":"a","آ":"aa","ب":"b","ٻ":"bb","پ":"p","ت":"t","ٹ":"t","ث":"s","ج":"j","ڄ":"jj",
     "چ":"ch","ح":"h","خ":"kh","د":"d","ڈ":"d","ذ":"z","ر":"r","ڑ":"r","ز":"z","س":"s",
@@ -27,6 +99,8 @@
     theme: localStorage.getItem("bth_theme") || "dark",
     apiKey: localStorage.getItem("bth_gemini_key") || "",
     autoSpeak: localStorage.getItem("bth_auto_speak") === "true",
+    craft: { context: "", role: "", action: "", format: "", tone: "" },
+    activeCraftKey: null,
     isListening: false,
     recognition: null
   };
@@ -34,6 +108,13 @@
   const el = {
     themeToggleBtn: document.getElementById("themeToggleBtn"),
     chatFeed: document.getElementById("chatFeed"),
+    craftBar: document.getElementById("craftBar"),
+    craftResetBtn: document.getElementById("craftResetBtn"),
+    craftPopover: document.getElementById("craftPopover"),
+    craftPopTitle: document.getElementById("craftPopTitle"),
+    craftPopClose: document.getElementById("craftPopClose"),
+    craftPopOptions: document.getElementById("craftPopOptions"),
+    craftPopInput: document.getElementById("craftPopInput"),
     composerForm: document.getElementById("composerForm"),
     promptInput: document.getElementById("promptInput"),
     micBtn: document.getElementById("micBtn"),
@@ -74,6 +155,7 @@
       '<a class="inline-link" href="$2" target="_blank" rel="noopener noreferrer">$1 ↗</a>'
     );
     return withLinks
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/\*(.+?)\*/g, "<em>$1</em>");
   }
@@ -140,12 +222,88 @@
     return html;
   }
 
+  // CRAFT UI Helpers
+  function hasAnyCraft() {
+    return Object.values(state.craft).some((v) => v && v.trim());
+  }
+
+  function updateCraftTagsUI() {
+    el.craftBar.querySelectorAll(".craft-tag").forEach((btn) => {
+      const key = btn.getAttribute("data-craft");
+      const val = state.craft[key];
+      const valEl = btn.querySelector(".craft-val");
+      btn.classList.toggle("filled", Boolean(val));
+      btn.classList.toggle("open", state.activeCraftKey === key);
+      valEl.textContent = val
+        ? val.length > 16
+          ? val.slice(0, 15) + "…"
+          : val
+        : CRAFT_SCHEMA[key].defaultLabel;
+    });
+    el.craftResetBtn.classList.toggle("hidden", !hasAnyCraft());
+  }
+
+  function openCraftPopover(key) {
+    if (state.activeCraftKey === key && !el.craftPopover.classList.contains("hidden")) {
+      closeCraftPopover();
+      return;
+    }
+    state.activeCraftKey = key;
+    const cfg = CRAFT_SCHEMA[key];
+    el.craftPopTitle.textContent = cfg.title;
+    el.craftPopInput.placeholder = cfg.placeholder;
+    el.craftPopInput.value = state.craft[key] || "";
+
+    el.craftPopOptions.innerHTML = cfg.options
+      .map(
+        (opt) =>
+          `<button type="button" class="craft-opt ${
+            state.craft[key] === opt ? "selected" : ""
+          }" data-opt="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`
+      )
+      .join("");
+
+    el.craftPopOptions.querySelectorAll(".craft-opt").forEach((optBtn) => {
+      optBtn.addEventListener("click", () => {
+        const picked = optBtn.getAttribute("data-opt");
+        state.craft[key] = state.craft[key] === picked ? "" : picked;
+        updateCraftTagsUI();
+        closeCraftPopover();
+      });
+    });
+
+    el.craftPopover.classList.remove("hidden");
+    updateCraftTagsUI();
+    el.craftPopInput.focus();
+  }
+
+  function closeCraftPopover() {
+    state.activeCraftKey = null;
+    el.craftPopover.classList.add("hidden");
+    updateCraftTagsUI();
+  }
+
+  function buildCraftBadgesHtml(craftObj) {
+    if (!craftObj) return "";
+    const entries = [
+      ["C", craftObj.context],
+      ["R", craftObj.role],
+      ["A", craftObj.action],
+      ["F", craftObj.format],
+      ["T", craftObj.tone]
+    ].filter(([, v]) => v && v.trim());
+    if (entries.length === 0) return "";
+    return `<div class="craft-applied-row">${entries
+      .map(([k, v]) => `<span class="craft-applied-badge">${k}: ${escapeHtml(v)}</span>`)
+      .join("")}</div>`;
+  }
+
   function renderWelcomeHero() {
     el.chatFeed.innerHTML = `
       <div class="hero-welcome">
         <h2 class="hero-title">Beyond the Horizon</h2>
         <p class="hero-sub">
-          Type or speak to begin.
+          Select CRAFT tags below or just type or speak to begin.
         </p>
       </div>
     `;
@@ -156,11 +314,11 @@
     if (hero) hero.remove();
   }
 
-  function appendUserBubble(text) {
+  function appendUserBubble(text, craftSnapshot) {
     removeHeroIfPresent();
     const msg = document.createElement("div");
     msg.className = "msg user";
-    msg.innerHTML = `<div class="bubble">${escapeHtml(text)}</div>`;
+    msg.innerHTML = `<div class="bubble">${buildCraftBadgesHtml(craftSnapshot)}${escapeHtml(text)}</div>`;
     el.chatFeed.appendChild(msg);
     el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
   }
@@ -209,7 +367,7 @@
     `;
   }
 
-  function appendAgentBubble({ answer, domainLabel, grammar, includeGrammar }) {
+  function appendAgentBubble({ answer, domainLabel, grammar, includeGrammar, craftSnapshot }) {
     const msg = document.createElement("div");
     msg.className = "msg agent";
     const titleLabel = domainLabel
@@ -222,6 +380,7 @@
           <span class="agent-name-tag">${titleLabel}</span>
           <button type="button" class="speak-btn" title="Listen">🔊 Listen</button>
         </div>
+        ${buildCraftBadgesHtml(craftSnapshot)}
         <div class="response-body">
           ${renderMarkdown(answer)}
         </div>
@@ -246,7 +405,7 @@
     return res.json();
   }
 
-  async function askBackendAndRender({ prompt, details, includeGrammar }) {
+  async function askBackendAndRender({ prompt, details, includeGrammar, craftSnapshot }) {
     const loading = document.createElement("div");
     loading.className = "msg agent";
     loading.innerHTML = `<div class="bubble"><span class="muted">Researching live sources...</span></div>`;
@@ -258,14 +417,16 @@
         prompt,
         details,
         length: state.length,
-        apiKey: state.apiKey
+        apiKey: state.apiKey,
+        craft: craftSnapshot
       });
       loading.remove();
       appendAgentBubble({
         answer: data.answer,
         domainLabel: data.domainLabel,
         grammar: data.grammar,
-        includeGrammar
+        includeGrammar,
+        craftSnapshot
       });
     } catch (err) {
       loading.remove();
@@ -273,12 +434,13 @@
         answer: `Backend error: ${err.message}. Please run Launch Beyond the Horizon.bat.`,
         domainLabel: "",
         grammar: null,
-        includeGrammar: false
+        includeGrammar: false,
+        craftSnapshot: null
       });
     }
   }
 
-  function renderClarificationBubble(prompt, clarifyResp) {
+  function renderClarificationBubble(prompt, clarifyResp, craftSnapshot) {
     const iq = clarifyResp.clarify;
     const selectedMap = {};
     const card = document.createElement("div");
@@ -348,7 +510,7 @@
         details ? `Focus selected: ${escapeHtml(details)}` : "Researching directly..."
       }</div>`;
 
-      askBackendAndRender({ prompt, details, includeGrammar: false });
+      askBackendAndRender({ prompt, details, includeGrammar: false, craftSnapshot });
     };
 
     card.querySelector(".iq-submit-btn").addEventListener("click", () => finalize(false));
@@ -369,12 +531,16 @@
     const rawInput = el.promptInput.value.trim();
     if (!rawInput) return;
 
+    closeCraftPopover();
+    const craftSnapshot = { ...state.craft };
     const cleanPrompt = toRomanIfNeeded(rawInput);
     el.promptInput.value = "";
     el.promptInput.style.height = "auto";
-    appendUserBubble(cleanPrompt);
+    appendUserBubble(cleanPrompt, craftSnapshot);
 
-    if (state.interactiveMode) {
+    // If user already configured CRAFT tags clearly (2+ tags), go straight to tailored answer!
+    const filledCraftCount = Object.values(craftSnapshot).filter((v) => v && v.trim()).length;
+    if (state.interactiveMode && filledCraftCount < 2) {
       const loading = document.createElement("div");
       loading.className = "msg agent";
       loading.innerHTML = `<div class="bubble"><span class="muted">Analyzing your request...</span></div>`;
@@ -382,20 +548,29 @@
       el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
 
       try {
-        const clarifyResp = await callBackend("/api/clarify", { prompt: cleanPrompt });
+        const clarifyResp = await callBackend("/api/clarify", {
+          prompt: cleanPrompt,
+          craft: craftSnapshot
+        });
         loading.remove();
-        renderClarificationBubble(cleanPrompt, clarifyResp);
+        renderClarificationBubble(cleanPrompt, clarifyResp, craftSnapshot);
       } catch (err) {
         loading.remove();
         appendAgentBubble({
           answer: `Backend unreachable: ${err.message}. Start Beyond the Horizon via Launch Beyond the Horizon.bat.`,
           domainLabel: "",
           grammar: null,
-          includeGrammar: false
+          includeGrammar: false,
+          craftSnapshot: null
         });
       }
     } else {
-      await askBackendAndRender({ prompt: cleanPrompt, details: "", includeGrammar: true });
+      await askBackendAndRender({
+        prompt: cleanPrompt,
+        details: "",
+        includeGrammar: true,
+        craftSnapshot
+      });
     }
   }
 
@@ -462,7 +637,29 @@
 
   function init() {
     applyTheme(state.theme);
+    updateCraftTagsUI();
     renderWelcomeHero();
+
+    el.craftBar.querySelectorAll(".craft-tag").forEach((btn) => {
+      btn.addEventListener("click", () => openCraftPopover(btn.getAttribute("data-craft")));
+    });
+
+    el.craftPopClose.addEventListener("click", closeCraftPopover);
+
+    el.craftPopInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && state.activeCraftKey) {
+        e.preventDefault();
+        state.craft[state.activeCraftKey] = el.craftPopInput.value.trim();
+        closeCraftPopover();
+      } else if (e.key === "Escape") {
+        closeCraftPopover();
+      }
+    });
+
+    el.craftResetBtn.addEventListener("click", () => {
+      state.craft = { context: "", role: "", action: "", format: "", tone: "" };
+      closeCraftPopover();
+    });
 
     el.themeToggleBtn.addEventListener("click", () => {
       applyTheme(state.theme === "dark" ? "light" : "dark");
