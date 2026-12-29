@@ -402,7 +402,7 @@ function Collect-LiveWebData([string]$query, [string]$intent, [string]$subject) 
   }
 }
 
-function Invoke-BackendGemini([string]$apiKey, [string]$prompt, [string]$details, [string]$lang, [string]$intent, [string]$length, $webData) {
+function Invoke-BackendGemini([string]$apiKey, [string]$prompt, [string]$details, [string]$lang, [string]$intent, [string]$length, $webData, $craft) {
   $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$([System.Uri]::EscapeDataString($apiKey))"
   $langRule = if ($lang -eq "roman_ur") {
     "Write strictly in natural Roman Urdu (Latin script). Never use Urdu/Arabic script."
@@ -410,18 +410,29 @@ function Invoke-BackendGemini([string]$apiKey, [string]$prompt, [string]$details
     "Write in clear, natural English."
   }
   $refText = ($webData.refs | ForEach-Object { "- $($_.title) ($($_.url)): $($_.snippet)" }) -join "`n"
+  $cContext = if ($craft -and $craft.context) { $craft.context } else { "Auto-detect from prompt" }
+  $cRole    = if ($craft -and $craft.role)    { $craft.role }    else { "Helpful AI Agent" }
+  $cAction  = if ($craft -and $craft.action)  { $craft.action }  else { "Answer directly & clearly" }
+  $cFormat  = if ($craft -and $craft.format)  { $craft.format }  else { if ($length -eq "detailed") { "Detailed structured guide" } else { "Concise (2-6 lines)" } }
+  $cTone    = if ($craft -and $craft.tone)    { $craft.tone }    else { "Clear & Neutral" }
 
   $sys = @"
 You are Beyond the Horizon.
 $langRule
+FOLLOW THIS CRAFT SPECIFICATION STRICTLY:
+- Context / Content: $cContext
+- Role: Act as $cRole
+- Action: $cAction
+- Format: $cFormat
+- Tone: $cTone
+
 Rules:
-1. Never start with boilerplate headings like "Summary:" or "Beyond the Horizon:". Answer the user's exact question directly in 2-10 concise lines depending on topic depth.
-2. Only add sections when genuinely relevant to the user's question (e.g., Pronunciation & Key Terms for words/concepts; Historical Context & Perspectives for history/biography; Education/Health/Psychology/Politics frameworks only when relevant).
+1. Never start with boilerplate headings like "Summary:" or "Beyond the Horizon:". Start directly with the answer.
+2. Only add sections relevant to the prompt and CRAFT settings (e.g., Pronunciation & Grammar for language topics; Historical Context for biography/history).
 3. Include 1-3 relevant clickable markdown links [source](url) woven naturally inside your response. Never force generic Google News links unless asked about news/politics.
 User context/details: $details
 Live gathered references:
 $refText
-Length preference: $length
 "@
 
   $payload = @{
@@ -437,14 +448,55 @@ Length preference: $length
   return $text.Trim()
 }
 
-function Synthesize-LiveAnswer([string]$prompt, [string]$details, [string]$lang, [string]$intent, [string]$subject, [string]$length, $webData) {
+function Synthesize-LiveAnswer([string]$prompt, [string]$details, [string]$lang, [string]$intent, [string]$subject, [string]$length, $webData, $craft, $grammar) {
   $sentences = @($webData.wikiExtract -split "(?<=[.!?])\s+" | Where-Object { $_.Length -gt 10 })
   $lead = ($sentences | Select-Object -First 2) -join " "
   $tail = ($sentences | Select-Object -Skip 2 -First 3) -join " "
   $out = New-Object System.Collections.Generic.List[string]
 
+  $cRole   = if ($craft -and $craft.role)   { [string]$craft.role }   else { "" }
+  $cAction = if ($craft -and $craft.action) { [string]$craft.action } else { "" }
+  $cFormat = if ($craft -and $craft.format) { [string]$craft.format } else { "" }
+  $cTone   = if ($craft -and $craft.tone)   { [string]$craft.tone }   else { "" }
+
+  # Special Language Terminal / Grammar Coach action
+  if ($cAction -match "Grammar|Polish" -or $cRole -match "Language") {
+    $polished = if ($grammar -and $grammar.correctedText) { $grammar.correctedText } else { $prompt }
+    if ($lang -eq "roman_ur") {
+      $out.Add("**Behtar / Polished Jumla:** ``$polished``")
+    } else {
+      $out.Add("**Polished phrasing:** ``$polished``")
+    }
+    if ($grammar -and $grammar.issues -and $grammar.issues.Count -gt 0) {
+      foreach ($iss in $grammar.issues) {
+        $out.Add("- **$($iss.type):** ``$($iss.original)`` -> ``$($iss.suggestion)`` ($($iss.explanation))")
+      }
+    } elseif ($lang -eq "roman_ur") {
+      $out.Add("Aap ka jumla grammar aur spelling ke lihaz se saaf aur durust hai.")
+    } else {
+      $out.Add("Your sentence is already clear and grammatically sound.")
+    }
+  }
+
+  # Main live researched lead
   if (-not [string]::IsNullOrWhiteSpace($lead)) {
-    $out.Add($lead)
+    if ($cFormat -match "Bullet") {
+      foreach ($s in ($sentences | Select-Object -First 4)) { $out.Add("- $s") }
+    } elseif ($cFormat -match "Step-by-Step") {
+      $stepIdx = 1
+      foreach ($s in ($sentences | Select-Object -First 4)) { $out.Add("$stepIdx. $s"); $stepIdx++ }
+    } elseif ($cFormat -match "Table") {
+      $out.Add("| Point | Key Detail |")
+      $out.Add("| :--- | :--- |")
+      $pIdx = 1
+      foreach ($s in ($sentences | Select-Object -First 3)) { $out.Add("| **Fact $pIdx** | $($s -replace '\|','-') |"); $pIdx++ }
+    } elseif ($cFormat -match "Q&A|Quiz") {
+      $out.Add("1. **What is the core idea of $subject?** — $lead")
+      if ($tail) { $out.Add("2. **Key detail to remember:** $tail") }
+      $out.Add("3. **Quick check:** Explain **$subject** in your own words in 2 lines.")
+    } else {
+      $out.Add($lead)
+    }
   } elseif ($webData.refs.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($webData.refs[0].snippet)) {
     $out.Add($webData.refs[0].snippet)
   }
@@ -613,30 +665,41 @@ try {
         $req = $bodyRaw | ConvertFrom-Json
         $prompt = [string]$req.prompt
         $details = [string]$req.details
+        $craft = $req.craft
         $length = if ($req.length) { [string]$req.length } else { "short" }
         $apiKey = if ($req.apiKey) { [string]$req.apiKey } elseif ($env:GEMINI_API_KEY) { [string]$env:GEMINI_API_KEY } else { "" }
 
         $grammar = Analyze-Grammar $prompt
-        $intent = Get-QueryIntent "$prompt $details"
-        $subject = Get-TopicSubject $prompt
-        $webData = Collect-LiveWebData $prompt $intent $subject
+        $craftHint = if ($craft) { "$($craft.context) $($craft.role) $($craft.action)" } else { "" }
+        $isLanguagePolish = ($craft -and ($craft.action -match "Grammar|Polish" -or $craft.role -match "Language"))
+        $intent = Get-QueryIntent "$prompt $details $craftHint"
+        $subject = Get-TopicSubject $(if ($grammar.correctedText) { $grammar.correctedText } else { $prompt })
+        $webData = if ($isLanguagePolish) {
+          [PSCustomObject]@{ wikiExtract = ""; pronunciation = ""; facts = @(); refs = @() }
+        } else {
+          Collect-LiveWebData $prompt $intent $subject
+        }
 
         $answer = ""
         if (-not [string]::IsNullOrWhiteSpace($apiKey)) {
           try {
-            $answer = Invoke-BackendGemini $apiKey $prompt $details $grammar.writtenLang $intent $length $webData
+            $answer = Invoke-BackendGemini $apiKey $prompt $details $grammar.writtenLang $intent $length $webData $craft
           } catch {}
         }
 
         if ([string]::IsNullOrWhiteSpace($answer)) {
-          $answer = Synthesize-LiveAnswer $prompt $details $grammar.writtenLang $intent $subject $length $webData
+          $answer = Synthesize-LiveAnswer $prompt $details $grammar.writtenLang $intent $subject $length $webData $craft $grammar
         }
 
         $areaMap = @{
           "health" = "Health"; "education" = "Education";
           "psychology" = "Psychology"; "politics" = "Politics"
         }
-        $domainLabel = if ($areaMap.ContainsKey($intent)) { $areaMap[$intent] } else { "" }
+        $domainLabel = if ($craft -and $craft.role) {
+          [string]$craft.role
+        } elseif ($areaMap.ContainsKey($intent)) {
+          $areaMap[$intent]
+        } else { "" }
 
         $resp = [PSCustomObject]@{
           answer      = $answer
