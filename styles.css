@@ -490,6 +490,123 @@ html[data-theme="light"] .iq-custom-input {
   display: none !important;
 }
 
+/* One-Click CRAFT Presets */
+.preset-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 4px;
+}
+
+.preset-chip {
+  background: rgba(129, 140, 248, 0.1);
+  border: 1px solid rgba(129, 140, 248, 0.28);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.preset-chip:hover {
+  border-color: var(--neon-indigo);
+  color: var(--text);
+  background: rgba(129, 140, 248, 0.2);
+}
+
+/* Attached File Chip & Attach Button */
+.attached-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(45, 212, 191, 0.14);
+  border: 1px solid rgba(45, 212, 191, 0.42);
+  color: var(--neon-teal);
+  font-size: 0.74rem;
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+.attached-chip button {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0;
+}
+
+.attach-pill {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.attach-pill:hover {
+  border-color: var(--neon-teal);
+  color: var(--neon-teal);
+}
+
+/* Agent Reply Actions (Listen, Copy, Export) */
+.agent-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.action-mini-btn {
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 0.71rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.action-mini-btn:hover {
+  border-color: var(--neon-cyan);
+  color: var(--text);
+}
+
+/* Urgent Safety Guardrail Banner */
+.safety-banner {
+  margin-bottom: 12px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fecaca;
+}
+
+html[data-theme="light"] .safety-banner {
+  color: #7f1d1d;
+  background: rgba(239, 68, 68, 0.09);
+}
+
+.safety-banner strong {
+  color: #ef4444;
+}
+
 /* Compact CRAFT Tag Bar */
 .craft-bar {
   display: flex;
