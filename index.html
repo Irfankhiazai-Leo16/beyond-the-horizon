@@ -50,6 +50,40 @@
     <section class="chat-stream" id="chatFeed" aria-live="polite"></section>
 
     <footer class="composer-dock">
+      <!-- Interactive CRAFT Tag Bar -->
+      <div class="craft-bar" id="craftBar" aria-label="CRAFT Prompt Builder">
+        <button type="button" class="craft-tag" data-craft="context" title="Context / Content">
+          <span class="craft-letter">C</span>
+          <span class="craft-val">Context</span>
+        </button>
+        <button type="button" class="craft-tag" data-craft="role" title="Role for Agent">
+          <span class="craft-letter">R</span>
+          <span class="craft-val">Role</span>
+        </button>
+        <button type="button" class="craft-tag" data-craft="action" title="Action to Perform">
+          <span class="craft-letter">A</span>
+          <span class="craft-val">Action</span>
+        </button>
+        <button type="button" class="craft-tag" data-craft="format" title="Output Format">
+          <span class="craft-letter">F</span>
+          <span class="craft-val">Format</span>
+        </button>
+        <button type="button" class="craft-tag" data-craft="tone" title="Response Tone">
+          <span class="craft-letter">T</span>
+          <span class="craft-val">Tone</span>
+        </button>
+        <button type="button" class="craft-reset-btn hidden" id="craftResetBtn" title="Clear CRAFT tags">Clear</button>
+      </div>
+
+      <div class="craft-popover hidden" id="craftPopover" role="dialog" aria-label="Select CRAFT option">
+        <div class="craft-pop-head">
+          <span id="craftPopTitle">Context / Content</span>
+          <button type="button" class="craft-pop-close" id="craftPopClose" aria-label="Close">&times;</button>
+        </div>
+        <div class="craft-pop-options" id="craftPopOptions"></div>
+        <input type="text" class="craft-pop-input" id="craftPopInput" placeholder="Or type custom value..." />
+      </div>
+
       <form class="neon-composer" id="composerForm">
         <button type="button" class="mic-pill active-ready" id="micBtn" title="Speak (Sindhi, Balochi, Seraiki, Urdu, English)" aria-label="Voice input">
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2">
